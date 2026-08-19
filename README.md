@@ -1,0 +1,148 @@
+# Token · 账户余额查询工具 / Account Balance Menu Bar App
+
+> 一个同时查询 **DeepSeek 开放平台** 与 **火山引擎（Volcengine）** 账户余额的
+> 轻量工具：纯 Python 标准库 CLI + 原生 macOS 菜单栏应用（SwiftUI）。
+>
+> A lightweight tool that checks **DeepSeek** and **Volcengine** account balances at a
+> glance: a zero-dependency Python CLI + a native macOS menu bar app (SwiftUI).
+
+| English | 中文 |
+|---|---|
+| Menu bar app keeps your API balance one click away | 菜单栏常驻，余额一触即达 |
+| CLI works everywhere Python runs | CLI 纯标准库，随处可跑 |
+| Tokens live in your Keychain, never on disk in plaintext | 令牌存于本机钥匙串，绝不落盘明文 |
+
+---
+
+## ✨ Features / 功能特性
+
+- **macOS menu bar app (Token)** — a status item + a popover panel showing both providers:
+  - **All / 全部**: combined CNY total and per-provider overview rows (click a row to focus it);
+  - **DeepSeek**: available balance (total, CNY first), granted / topped-up breakdown, per-currency details;
+  - **Volcengine**: available balance + **credit limit**, cash / frozen / arrears breakdown, account ID and all fields returned by the API;
+  - refresh on open, manual refresh, auto refresh after saving tokens in Settings.
+- **CLI (`check_balance.py`)** — `all` / `deepseek` / `volc`, `--json` output, masks every key in output.
+- **Security first** — credentials are read from environment variables or the macOS Keychain only;
+  every printed key is masked; `.env` is gitignored.
+- **Zero third-party dependencies** — Python standard library; Swift package with no external packages.
+- **Byte-level verified Volcengine V4 signing** — Swift implementation cross-checked against the
+  official Go SDK vectors (`swift test`).
+
+## 📸 Screenshots / 截图
+
+| All view / 全部视图 | DeepSeek tab | Volcengine tab | Settings / 设置 |
+|---|---|---|---|
+| ![All](docs/screenshots/screenshot-all.png) | ![DeepSeek](docs/screenshots/screenshot-deepseek.png) | ![Volc](docs/screenshots/screenshot-volc.png) | ![Settings](docs/screenshots/screenshot-settings.png) |
+
+*(Sample data shown. / 截图使用示例数据。)*
+
+## 🚀 Quick Start / 快速开始
+
+### Option A: Python CLI
+
+```bash
+cd account-balance
+
+# credentials via environment variables
+export DEEPSEEK_API_KEY=sk-xxxx
+export VOLC_ACCESS_KEY=AKLTxxxx
+export VOLC_SECRET_KEY=xxxx
+
+python3 check_balance.py all          # DeepSeek + Volcengine
+python3 check_balance.py deepseek     # one side only
+python3 check_balance.py all --json   # machine-readable output
+```
+
+Or copy `.env.example` to `.env` (gitignored) and fill in real keys.
+
+### Option B: macOS menu bar app (Token)
+
+```bash
+cd TokenMenu
+./build.sh                 # builds build/Token.app (compile → icons → sign → keychain ACL sync)
+open build/Token.app       # or: cp -R build/Token.app /Applications/
+```
+
+Open the panel via the menu bar icon → gear button (or `⌘,`) → save your tokens to the
+Keychain (SecureField, masked display). **First keychain access may ask for permission
+once** — click “Always Allow” and enter your login password; with the fixed code-signing
+identity used by `build.sh`, later rebuilds stay authorized (see Security below).
+
+## 🔌 APIs & Fields / 接口与字段
+
+### DeepSeek — `GET https://api.deepseek.com/user/balance`
+
+| Field | Meaning |
+|---|---|
+| `is_available` | Whether the balance is sufficient to call APIs |
+| `balance_infos[]` | Per-currency: `total_balance` (total), `granted_balance` (unexpired grant), `topped_up_balance` (top-up) |
+
+### Volcengine — `POST https://billing.volcengineapi.com/` `QueryBalanceAcct`
+
+| Field | Meaning |
+|---|---|
+| `AccountID` | Account ID |
+| `AvailableBalance` | Available balance |
+| `CashBalance` / `FreezeAmount` / `ArrearsBalance` / `CreditLimit` | Cash / frozen / arrears / **credit limit** |
+
+> These are account balances/limits, not model RPM/TPM quotas or resource-package remaining.
+
+## 🔒 Security / 安全说明
+
+- **Credentials** are only read from environment variables or the macOS Keychain (or a
+  gitignored `.env` for the CLI). They are never hard-coded, never printed in full
+  (always masked, e.g. `sk-a****5678`), and never written to disk in plaintext by the app.
+- **Keychain ACL** is scoped to the app itself (`SecTrustedApplication`): other local
+  processes cannot read your API keys. `build.sh` uses a **fixed Apple Development
+  identity** when available (stable signing → stable keychain authorization) and
+  re-syncs the ACL after each build (`--skip-acl` to opt out). If your machine has no
+  signing identity it falls back to ad-hoc (each rebuild then asks once — click “Always Allow”).
+- **Transport**: HTTPS everywhere, default certificate validation (Swift `URLSession` /
+  Python `urllib`).
+- **Audit** (2026-08): reviewed key handling, logging (no secrets, `0600` log file),
+  git contents (no leaked keys) and keychain ACLs; see the Security section in
+  `TokenMenu/README.md` for details.
+
+## 🧪 Tests / 测试
+
+```bash
+cd TokenMenu
+swift test          # signature vectors, decoding, summary math, diagnostics
+```
+
+## 🏷️ Versioning / 版本
+
+- Semantic-ish tags: `v1.0.0` … Tagging pushes trigger the release build (see
+  `.github/workflows/release.yml`) which packages `Token.app` as a downloadable artifact.
+- Changelog is maintained in this README (see below).
+
+## 📄 Changelog / 更新记录
+
+### v1.0.0 (2026-08-19)
+- Fixed: menu bar panel now actually renders balance data — root causes were
+  a zero-height `ScrollView` inside the `MenuBarExtra` window, a SwiftUI layout loop,
+  synchronous Keychain access in the view body, and refresh tasks cancelled by `.task`.
+- Fixed: keychain permission dialogs on every rebuild (fixed signing identity + ACL sync).
+- Added: 3-tab panel (All summary / DeepSeek / Volcengine), credit limit on the Volc card,
+  product screenshots, bilingual README, release pipeline on tags, `--self-test` /
+  `--render-screenshots` utilities.
+- Security: keychain ACL tightened to the app only; debug log hardened (`0600`).
+
+### 0.1.0 (initial)
+- CLI (`check_balance.py`) for DeepSeek + Volcengine balances.
+- First menu bar app version (icon + panel).
+
+## 📁 Layout / 目录结构
+
+```
+account-balance/
+├── check_balance.py        # Python CLI (stdlib only)
+├── README.md               # this file
+├── .env.example            # credential template (gitignored)
+├── docs/screenshots/       # product screenshots
+└── TokenMenu/              # macOS menu bar app (Swift/SwiftUI)
+    ├── build.sh            # one-shot build → Token.app
+    ├── Sources/TokenCore/  # logic (models, clients, signer, keychain, store)
+    ├── Sources/TokenMenu/  # app shell (panel, settings, icon, screenshots)
+    └── Tests/              # unit tests incl. V4 signature vectors
+```

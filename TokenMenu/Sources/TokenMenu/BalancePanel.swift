@@ -1,0 +1,565 @@
+import AppKit
+import SwiftUI
+import TokenCore
+
+/// 菜单栏点击后弹出的余额面板。
+///
+/// 交互设计：
+/// - 默认“同时查看”：DeepSeek 与火山引擎各一张卡片，上下排列；
+/// - 顶部“全部 / DeepSeek / 火山引擎”分段控件可“分别查看”某一侧；
+/// - 每张卡片可展开/收起明细（DeepSeek 多币种构成、火山引擎各余额科目）；
+/// - 打开面板自动刷新（30 秒内有缓存则不重复请求），右上角可手动刷新；
+/// - 齿轮按钮打开设置窗口，配置/更新 API 令牌（存入钥匙串）。
+///
+/// store 由 TokenMenuApp 持有（菜单栏标签与面板共享），面板刷新时菜单栏余额同步更新。
+struct BalancePanel: View {
+
+    @ObservedObject var store: BalanceStore
+
+    var body: some View {
+        VStack(spacing: 10) {
+            header
+            cards
+            footer
+        }
+        .padding(14)
+        // 只约束宽度，不约束高度：
+        // 1. ScrollView 在 MenuBarExtra 窗口中的 ideal 高度为 0，会导致卡片区域不可见；
+        // 2. 固定 height 的 FlexFrame 会在 MenuBarExtra 窗口布局中触发无限布局循环。
+        // 因此内容用普通 VStack 排列，让窗口高度由内容自然撑开。
+        .frame(width: 400)
+        .onAppear {
+            DebugLog.log("panel: onAppear fired")
+            store.kickRefresh()
+        }
+        // 设置窗口保存/清除令牌后 → 立即刷新（面板开着也能实时更新）
+        .onReceive(NotificationCenter.default.publisher(for: .tokenCredentialsDidChange)) { _ in
+            DebugLog.log("panel: credentials-did-change received")
+            store.kickRefresh(force: true)
+        }
+        // 面板窗口重新成为 key（再次点开）→ 自动刷新
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            DebugLog.log("panel: window became key")
+            store.kickRefresh()
+        }
+    }
+
+    // MARK: - 头部
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(nsImage: TokenIcon.appIcon(size: 24))
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Text("Token")
+                    .font(.system(.headline, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    DebugLog.log("panel: manual refresh tapped")
+                    store.kickRefresh(force: true)
+                } label: {
+                    if store.isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .help("刷新余额")
+
+                Button(action: SettingsWindowController.open) {
+                    Image(systemName: "gearshape")
+                }
+                .help("设置令牌")
+            }
+
+            Picker("", selection: $store.filter) {
+                ForEach(BalanceFilter.allCases) { f in
+                    Text(f.title).tag(f)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    // MARK: - 卡片
+
+    /// 三个 tab 的分工：
+    /// - 「全部」：余额汇总总览 —— 两侧 CNY 合计 + 每侧一行概览（状态点 / 主余额），
+    ///   点击某一行即聚焦到该侧（切换到对应 tab 看完整卡片）；
+    /// - 「DeepSeek」/「火山引擎」：该侧完整余额卡片（主余额 + 构成 + 可展开明细）。
+    @ViewBuilder
+    private var cards: some View {
+        // 不用 ScrollView：它在 MenuBarExtra 窗口中 ideal 高度为 0，
+        // 会把卡片区域压没。内容不长，直接 VStack 排列。
+        VStack(spacing: 10) {
+            switch store.filter {
+            case .all:
+                SummaryCard(store: store)
+                ProviderSummaryRow(provider: .deepseek, store: store)
+                ProviderSummaryRow(provider: .volc, store: store)
+                if !store.anyConfigured {
+                    WelcomeCard()
+                }
+            case .deepseek:
+                DeepSeekCardView(store: store)
+            case .volc:
+                VolcCardView(store: store)
+            }
+        }
+    }
+
+    // MARK: - 底部
+
+    private var footer: some View {
+        VStack(spacing: 4) {
+            HStack {
+                if let t = store.lastUpdated {
+                    Label("上次更新 \(t.formatted(date: .omitted, time: .standard))", systemImage: "clock")
+                } else {
+                    Text("尚未查询")
+                }
+                Spacer()
+                Text("点击卡片可展开明细")
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button {
+                    NSApp.terminate(nil)
+                } label: {
+                    Image(systemName: "power")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("退出 Token")
+            }
+            // 诊断行：显示两侧原始状态，便于定位问题（正式版可保留，信息量有用）
+            Text(store.debugStatus)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private func openSettings() {
+        SettingsWindowController.open()
+    }
+}
+
+// MARK: - 「全部」视图：余额汇总
+
+/// 「全部」tab 顶部的汇总卡：两侧 CNY 合计 + 状态摘要。
+struct SummaryCard: View {
+    @ObservedObject var store: BalanceStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("余额汇总")
+                    .font(.system(.subheadline, design: .rounded))
+                    .fontWeight(.semibold)
+                Spacer()
+                Text("DeepSeek \(store.deepseekStatusText) · 火山 \(store.volcStatusText)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("¥")
+                    .font(.system(.title, design: .rounded)).fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                Text(totalText)
+                    .font(.system(.title, design: .rounded)).fontWeight(.semibold)
+                    .monospacedDigit()
+                Text("CNY 合计")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.isLoading {
+                    ProgressView().controlSize(.small)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                )
+        )
+    }
+
+    /// 两侧都有 CNY 数据时显示合计；任一侧缺失/未加载时显示占位。
+    private var totalText: String {
+        guard let total = store.totalCNY else { return "——" }
+        return total.formatted(.number.precision(.fractionLength(2)))
+    }
+}
+
+/// 「全部」tab 的单侧概览行：状态点 / 名称 / 状态 / 主余额。
+/// 点击后聚焦到该侧（切换到对应 tab 查看完整卡片）。
+struct ProviderSummaryRow: View {
+    let provider: Provider
+    @ObservedObject var store: BalanceStore
+
+    var body: some View {
+        Button {
+            store.filter = provider == .deepseek ? .deepseek : .volc
+        } label: {
+            HStack(spacing: 10) {
+                Circle().fill(info.color).frame(width: 8, height: 8)
+                Text(provider.displayName)
+                    .font(.system(.subheadline, design: .rounded))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(info.status)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(info.amount)
+                    .font(.system(.headline, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help("查看\(provider.displayName)余额明细")
+    }
+
+    private struct RowInfo {
+        let color: Color
+        let status: String
+        let amount: String
+    }
+
+    private var info: RowInfo {
+        switch provider {
+        case .deepseek:
+            switch store.deepseek {
+            case .idle, .loading:
+                return RowInfo(color: .orange, status: "查询中…", amount: "——")
+            case .notConfigured:
+                return RowInfo(color: .gray, status: "未配置", amount: "——")
+            case .failed:
+                return RowInfo(color: .red, status: "查询失败", amount: "——")
+            case .loaded(let b):
+                let info = b.balance_infos.first { $0.currency == "CNY" } ?? b.balance_infos.first
+                let amount = info.map { ($0.currency == "CNY" ? "¥" : "$") + $0.total_balance } ?? "——"
+                return RowInfo(color: b.is_available ? .green : .yellow,
+                               status: b.is_available ? "可调用" : "余额不足",
+                               amount: amount)
+            }
+        case .volc:
+            switch store.volc {
+            case .idle, .loading:
+                return RowInfo(color: .orange, status: "查询中…", amount: "——")
+            case .notConfigured:
+                return RowInfo(color: .gray, status: "未配置", amount: "——")
+            case .failed:
+                return RowInfo(color: .red, status: "查询失败", amount: "——")
+            case .loaded(let r):
+                let arrears = Double(r.ArrearsBalance ?? "0") ?? 0
+                let amount = r.AvailableBalance.map { "¥" + $0 } ?? "——"
+                return RowInfo(color: arrears > 0 ? .red : .green,
+                               status: arrears > 0 ? "有欠费" : "正常",
+                               amount: amount)
+            }
+        }
+    }
+}
+
+// MARK: - 卡片外壳
+
+struct CardShell<Content: View>: View {
+    var title: String
+    var subtitle: String?
+    var dot: Color
+    var dotLabel: String
+    var content: Content
+
+    init(title: String, subtitle: String? = nil, dot: Color, dotLabel: String,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.dot = dot
+        self.dotLabel = dotLabel
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Circle().fill(dot).frame(width: 8, height: 8)
+                Text(title).font(.system(.subheadline, design: .rounded)).fontWeight(.semibold)
+                Spacer()
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Text(dotLabel).font(.caption2).foregroundStyle(.secondary)
+            }
+            content
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                )
+        )
+    }
+}
+
+// MARK: - 状态行（加载 / 失败 / 未配置）
+
+struct StateLine: View {
+    let text: String
+    var retry: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            if let retry {
+                Button("重试", action: retry)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+    }
+}
+
+// MARK: - DeepSeek 卡片
+
+struct DeepSeekCardView: View {
+    @ObservedObject var store: BalanceStore
+
+    private var cred: BalanceStore.CredInfo { store.credInfo(for: .deepseek) }
+
+    var body: some View {
+        Group {
+            switch store.deepseek {
+            case .idle, .loading:
+                CardShell(title: "DeepSeek 开放平台", subtitle: cred.masked, dot: .orange, dotLabel: "查询中") {
+                    HStack { ProgressView().controlSize(.small); Text("正在查询余额…").font(.callout).foregroundStyle(.secondary) }
+                        .padding(.vertical, 4)
+                }
+            case .notConfigured:
+                CardShell(title: "DeepSeek 开放平台", subtitle: cred.masked, dot: .gray, dotLabel: "未配置") {
+                    HStack {
+                        Text("尚未配置 API Key，去设置里填写后即可查询。")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("去设置", action: SettingsWindowController.open)
+                    }
+                }
+            case .failed(let message):
+                CardShell(title: "DeepSeek 开放平台", subtitle: cred.masked, dot: .red, dotLabel: "失败") {
+                    StateLine(text: message) { store.kickRefresh(force: true) }
+                }
+            case .loaded(let balance):
+                loadedBody(balance)
+            }
+        }
+    }
+
+    private func loadedBody(_ balance: DeepSeekBalance) -> some View {
+        let headline = headlineInfo(balance)
+        return CardShell(
+            title: "DeepSeek 开放平台",
+            subtitle: cred.masked,
+            dot: balance.is_available ? .green : .yellow,
+            dotLabel: balance.is_available ? "可调用" : "余额不足"
+        ) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(headline.symbol)
+                    .font(.system(.title2, design: .rounded)).fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                Text(headline.total)
+                    .font(.system(.title2, design: .rounded)).fontWeight(.semibold)
+                Spacer()
+                Text("可用额度")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                Text("赠送 \(headline.symbol)\(headline.granted)")
+                Text("充值 \(headline.symbol)\(headline.toppedUp)")
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            if balance.balance_infos.count > 1 || !balance.is_available {
+                DisclosureGroup("明细") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !balance.is_available {
+                            Label("余额不足，API 可能无法调用", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                        ForEach(balance.balance_infos) { info in
+                            HStack {
+                                Text(info.currency).fontWeight(.semibold).frame(width: 44, alignment: .leading)
+                                Text("总 \(info.total_balance)")
+                                Spacer()
+                                Text("赠送 \(info.granted_balance) · 充值 \(info.topped_up_balance)")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private func headlineInfo(_ balance: DeepSeekBalance) -> (symbol: String, total: String, granted: String, toppedUp: String) {
+        let info = balance.balance_infos.first { $0.currency == "CNY" } ?? balance.balance_infos.first
+        let symbol = info?.currency == "CNY" ? "¥" : "$"
+        return (symbol, info?.total_balance ?? "—", info?.granted_balance ?? "—", info?.topped_up_balance ?? "—")
+    }
+}
+
+// MARK: - 火山引擎卡片
+
+struct VolcCardView: View {
+    @ObservedObject var store: BalanceStore
+
+    private var cred: BalanceStore.CredInfo { store.credInfo(for: .volc) }
+
+    var body: some View {
+        Group {
+            switch store.volc {
+            case .idle, .loading:
+                CardShell(title: "火山引擎", subtitle: cred.masked, dot: .orange, dotLabel: "查询中") {
+                    HStack { ProgressView().controlSize(.small); Text("正在查询余额…").font(.callout).foregroundStyle(.secondary) }
+                        .padding(.vertical, 4)
+                }
+            case .notConfigured:
+                CardShell(title: "火山引擎", subtitle: cred.masked, dot: .gray, dotLabel: "未配置") {
+                    HStack {
+                        Text("尚未配置 AK/SK，去设置里填写后即可查询。")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("去设置", action: SettingsWindowController.open)
+                    }
+                }
+            case .failed(let message):
+                CardShell(title: "火山引擎", subtitle: cred.masked, dot: .red, dotLabel: "失败") {
+                    StateLine(text: message) { store.kickRefresh(force: true) }
+                }
+            case .loaded(let result):
+                loadedBody(result)
+            }
+        }
+    }
+
+    private func loadedBody(_ r: VolcResult) -> some View {
+        let arrears = Double(r.ArrearsBalance ?? "0") ?? 0
+        return CardShell(
+            title: "火山引擎",
+            subtitle: cred.masked,
+            dot: arrears > 0 ? .red : .green,
+            dotLabel: arrears > 0 ? "有欠费" : "正常"
+        ) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("¥").font(.system(.title2, design: .rounded)).fontWeight(.semibold).foregroundStyle(.secondary)
+                Text(r.AvailableBalance ?? "—")
+                    .font(.system(.title2, design: .rounded)).fontWeight(.semibold)
+                Spacer()
+                Text("可用余额")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                Text("现金 \(r.CashBalance ?? "—")")
+                Text("冻结 \(r.FreezeAmount ?? "—")")
+                Text("欠费 \(r.ArrearsBalance ?? "—")")
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            HStack(spacing: 12) {
+                Label("信用额度 ¥\(r.CreditLimit ?? "—")", systemImage: "creditcard")
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            DisclosureGroup("明细") {
+                VStack(alignment: .leading, spacing: 6) {
+                    if arrears > 0 {
+                        Label("存在欠费，请及时处理", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                    fieldRow("账户ID", r.AccountID.map(String.init) ?? "—")
+                    fieldRow("可用余额 AvailableBalance", r.AvailableBalance ?? "—")
+                    fieldRow("现金余额 CashBalance", r.CashBalance ?? "—")
+                    fieldRow("冻结金额 FreezeAmount", r.FreezeAmount ?? "—")
+                    fieldRow("欠费金额 ArrearsBalance", r.ArrearsBalance ?? "—")
+                    fieldRow("信用额度 CreditLimit", r.CreditLimit ?? "—")
+                }
+                .padding(.top, 2)
+            }
+            .font(.caption)
+        }
+    }
+
+    private func fieldRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.medium)
+        }
+        .font(.caption)
+    }
+}
+
+// MARK: - 未配置时的引导卡
+
+struct WelcomeCard: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "key.horizontal")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+            Text("尚未配置任何令牌")
+                .font(.system(.headline, design: .rounded))
+            Text("点击右上角齿轮，把 DeepSeek API Key 与火山引擎 AK/SK 存入本机钥匙串，即可查看两边余额。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                )
+        )
+    }
+}

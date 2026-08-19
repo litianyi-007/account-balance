@@ -1,0 +1,281 @@
+import Foundation
+
+/// 令牌（钥匙串）发生变化时发出的通知：设置窗口保存/清除后发出，面板据此自动刷新。
+public extension Notification.Name {
+    static let tokenCredentialsDidChange = Notification.Name("com.local.token.menu.credentialsDidChange")
+}
+
+/// 供应商枚举与展示名。
+public enum Provider: String, CaseIterable, Identifiable, Sendable {
+    case deepseek
+    case volc
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .deepseek: return "DeepSeek"
+        case .volc: return "火山引擎"
+        }
+    }
+
+    public var accountName: String {
+        switch self {
+        case .deepseek: return KeychainStore.Account.deepseekAPIKey
+        case .volc: return KeychainStore.Account.volcAccessKey
+        }
+    }
+}
+
+/// 单边查询状态。
+public enum AsyncState<T: Sendable>: Sendable {
+    case idle
+    case loading
+    case loaded(T)
+    case notConfigured
+    case failed(String)
+}
+
+/// 面板过滤器：同时查看 / 分别查看。
+public enum BalanceFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case deepseek
+    case volc
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: return "全部"
+        case .deepseek: return "DeepSeek"
+        case .volc: return "火山引擎"
+        }
+    }
+}
+
+/// 全局余额状态。查询逻辑与 CLI 版 check_balance.py 一致，凭证来源：
+/// 环境变量（优先，便于开发调试）→ 钥匙串（GUI 常规路径）。
+@MainActor
+public final class BalanceStore: ObservableObject {
+
+    @Published public var deepseek: AsyncState<DeepSeekBalance> = .idle
+    @Published public var volc: AsyncState<VolcResult> = .idle
+    @Published public var filter: BalanceFilter = .all
+    @Published public var lastUpdated: Date?
+
+    /// 凭证信息缓存：视图 body 渲染路径**绝不直接读钥匙串**（SecItemCopyMatching
+    /// 会阻塞主线程等待 securityd / 权限确认，导致面板卡死）。
+    /// 缓存在 refresh 时填充，body 只读这里。
+    @Published public private(set) var deepseekCred = CredInfo(configured: false, masked: "(未设置)", source: "")
+    @Published public private(set) var volcCred = CredInfo(configured: false, masked: "(未设置)", source: "")
+
+    public struct CredInfo: Sendable, Equatable {
+        public let configured: Bool
+        public let masked: String
+        public let source: String
+    }
+
+    public init() {}
+
+    public var isLoading: Bool {
+        if case .loading = deepseek { return true }
+        if case .loading = volc { return true }
+        return false
+    }
+
+    public var anyConfigured: Bool {
+        deepseekCred.configured || volcCred.configured
+    }
+
+    /// 两侧原始状态摘要（面板底部诊断行用）。
+    public var debugStatus: String {
+        func brief<T>(_ s: AsyncState<T>) -> String {
+            switch s {
+            case .idle: return "idle"
+            case .loading: return "查询中…"
+            case .loaded: return "已加载"
+            case .notConfigured: return "未配置"
+            case .failed(let m): return "失败:\(m)"
+            }
+        }
+        return "DeepSeek: \(brief(deepseek)) · 火山: \(brief(volc))"
+    }
+
+    // MARK: - 「全部」视图汇总
+
+    /// DeepSeek CNY 总余额；未加载或没有 CNY 币种时为 nil。
+    public var deepseekCNYTotal: Double? {
+        guard case .loaded(let b) = deepseek,
+              let info = b.balance_infos.first(where: { $0.currency == "CNY" }),
+              let v = Double(info.total_balance) else { return nil }
+        return v
+    }
+
+    /// 火山引擎可用余额；未加载或字段缺失时为 nil。
+    public var volcAvailable: Double? {
+        guard case .loaded(let r) = volc,
+              let s = r.AvailableBalance, let v = Double(s) else { return nil }
+        return v
+    }
+
+    /// 两侧 CNY 合计（DeepSeek CNY 总余额 + 火山引擎可用余额）；
+    /// 任一侧没有 CNY 数据时为 nil（此时「全部」视图显示占位）。
+    public var totalCNY: Double? {
+        guard let d = deepseekCNYTotal, let v = volcAvailable else { return nil }
+        return d + v
+    }
+
+    /// DeepSeek 状态摘要文本（「全部」视图用）。
+    public var deepseekStatusText: String {
+        switch deepseek {
+        case .idle: return "未查询"
+        case .loading: return "查询中…"
+        case .notConfigured: return "未配置"
+        case .failed: return "查询失败"
+        case .loaded(let b): return b.is_available ? "可调用" : "余额不足"
+        }
+    }
+
+    /// 火山引擎状态摘要文本。
+    public var volcStatusText: String {
+        switch volc {
+        case .idle: return "未查询"
+        case .loading: return "查询中…"
+        case .notConfigured: return "未配置"
+        case .failed: return "查询失败"
+        case .loaded(let r): return (Double(r.ArrearsBalance ?? "0") ?? 0) > 0 ? "有欠费" : "正常"
+        }
+    }
+
+    // MARK: - 凭证
+
+    private func env(_ names: [String]) -> String? {
+        for name in names {
+            if let v = ProcessInfo.processInfo.environment[name], !v.isEmpty {
+                return v
+            }
+        }
+        return nil
+    }
+
+    /// 后台读钥匙串。SecItemCopyMatching 可能触发授权弹窗并阻塞等待用户确认，
+    /// 绝不能在主线程调用（会卡死 UI / 面板渲染）。这里用后台任务执行。
+    private func keychainAsync(_ account: String) async -> String? {
+        await Task.detached(priority: .userInitiated) {
+            KeychainStore.load(account)
+        }.value
+    }
+
+    /// body 渲染路径用：返回缓存的凭证信息（不触碰钥匙串）。
+    public func credInfo(for provider: Provider) -> CredInfo {
+        switch provider {
+        case .deepseek: return deepseekCred
+        case .volc: return volcCred
+        }
+    }
+
+    // MARK: - 刷新
+
+    /// 视图无关的刷新任务：SwiftUI 的 `.task` 会随视图更新/隐藏被取消，
+    /// 导致进行中的网络请求抛 CancellationError。这里由 store 自己持有 Task，
+    /// 与视图生命周期完全解耦。
+    private var refreshTask: Task<Void, Never>?
+
+    /// 刷新入口（供视图调用）。force 时无视缓存直接全量刷新。
+    public func kickRefresh(force: Bool = false) {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            guard let self else { return }
+            if force {
+                await self.refreshAll()
+            } else {
+                await self.refreshIfStale()
+            }
+        }
+    }
+
+    public func refreshIfStale(maxAge: TimeInterval = 30) async {
+        let fresh = lastUpdated.map { Date().timeIntervalSince($0) < maxAge } ?? false
+        let allLoaded: Bool = {
+            if case .loaded = deepseek, case .loaded = volc { return true }
+            return false
+        }()
+        DebugLog.log("refreshIfStale fresh=\(fresh) allLoaded=\(allLoaded)")
+        // 只有"两侧都有新鲜数据"才跳过；未配置/失败/单侧缺失都会在下次触发时重查，
+        // 这样在设置里保存令牌后，重开面板或收到变更通知就能立刻拉到数据。
+        if fresh && allLoaded { return }
+        await refreshAll()
+    }
+
+    public func refreshAll() async {
+        guard !refreshing else {
+            DebugLog.log("refreshAll skipped (already refreshing)")
+            return
+        }
+        refreshing = true
+        defer { refreshing = false }
+        DebugLog.log("refreshAll start")
+        await refresh(.deepseek)
+        await refresh(.volc)
+        DebugLog.log("refreshAll done")
+    }
+
+    private var refreshing = false
+
+    public func refresh(_ provider: Provider) async {
+        switch provider {
+        case .deepseek:
+            deepseek = .loading
+            let envKey = env(["DEEPSEEK_API_KEY"])
+            let keychainKey = await keychainAsync(KeychainStore.Account.deepseekAPIKey)
+            let key = envKey ?? keychainKey
+            deepseekCred = CredInfo(configured: key != nil,
+                                    masked: key.map(maskKey) ?? maskKey(""),
+                                    source: envKey != nil ? "环境变量" : "钥匙串")
+            guard let key else {
+                DebugLog.log("deepseek: no credential -> notConfigured")
+                deepseek = .notConfigured
+                lastUpdated = Date()
+                return
+            }
+            DebugLog.log("deepseek: querying (key len=\(key.count))")
+            do {
+                let b = try await DeepSeekClient().fetchBalance(apiKey: key)
+                deepseek = .loaded(b)
+                DebugLog.log("deepseek: loaded \(b.balance_infos.map { "\($0.currency)=\($0.total_balance)" })")
+            } catch {
+                deepseek = .failed(error.localizedDescription)
+                DebugLog.log("deepseek: failed \(error.localizedDescription)")
+            }
+        case .volc:
+            volc = .loading
+            let envAK = env(["VOLC_ACCESS_KEY", "VOLCENGINE_ACCESS_KEY"])
+            let envSK = env(["VOLC_SECRET_KEY", "VOLCENGINE_SECRET_KEY"])
+            let keychainAK = await keychainAsync(KeychainStore.Account.volcAccessKey)
+            let keychainSK = await keychainAsync(KeychainStore.Account.volcSecretKey)
+            let ak = envAK ?? keychainAK
+            let sk = envSK ?? keychainSK
+            volcCred = (ak != nil && sk != nil)
+                ? CredInfo(configured: true,
+                           masked: "\(maskKey(ak ?? "")) / \(maskKey(sk ?? ""))",
+                           source: envAK != nil ? "环境变量" : "钥匙串")
+                : CredInfo(configured: false, masked: maskKey(""), source: "")
+            guard let ak, let sk else {
+                DebugLog.log("volc: no credential -> notConfigured")
+                volc = .notConfigured
+                lastUpdated = Date()
+                return
+            }
+            DebugLog.log("volc: querying (ak=\(ak.count) sk=\(sk.count))")
+            do {
+                let r = try await VolcClient().fetchBalance(accessKey: ak, secretKey: sk)
+                volc = .loaded(r)
+                DebugLog.log("volc: loaded Available=\(r.AvailableBalance ?? "nil")")
+            } catch {
+                volc = .failed(error.localizedDescription)
+                DebugLog.log("volc: failed \(error.localizedDescription)")
+            }
+        }
+        lastUpdated = Date()
+    }
+}

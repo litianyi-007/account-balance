@@ -1,0 +1,59 @@
+name: Release Token.app
+
+# 打 tag（v*）时触发打包：编译 Token.app → 打包 zip → 发布到 GitHub Release。
+# 本地构建见 TokenMenu/build.sh；本流水线在 GitHub macOS runner 上执行，
+# 无本机签名证书时 build.sh 会自动 fallback 到 ad-hoc 签名。
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build & package Token.app
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_15.4.app || true
+
+      - name: Build Token.app
+        run: |
+          cd TokenMenu
+          # CI 无钥匙串/签名身份：跳过 ACL 同步，允许 ad-hoc fallback
+          ./build.sh --skip-acl
+
+      - name: Package artifact
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          ditto -c -k --keepParent TokenMenu/build/Token.app "dist/Token-${TAG}.zip"
+          # 校验
+          codesign --verify --deep --strict TokenMenu/build/Token.app || true
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Token-${{ github.ref_name }}
+          path: dist/Token-${{ github.ref_name }}.zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Token ${{ github.ref_name }}
+          body: |
+            Token ${{ github.ref_name }} — DeepSeek / Volcengine 余额菜单栏工具
+            (macOS menu bar balance viewer for DeepSeek & Volcengine).
+
+            使用方式 / Usage: 解压 zip，把 Token.app 拖入「应用程序」，首次打开在
+            设置里填入 API 令牌（存钥匙串）。See README for details.
+          files: |
+            dist/Token-${{ github.ref_name }}.zip

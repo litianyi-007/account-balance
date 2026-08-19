@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+查询 DeepSeek 开放平台与火山引擎（Volcengine）账户余额。
+纯 Python 标准库实现，无第三方依赖（Python >= 3.8 即可）。
+
+用法:
+    python3 check_balance.py              # 查询两边（等价于 all）
+    python3 check_balance.py all          # 查询两边
+    python3 check_balance.py deepseek     # 只查 DeepSeek
+    python3 check_balance.py volc         # 只查火山引擎
+    python3 check_balance.py all --json   # JSON 输出（机器可读）
+
+凭证来源（优先级从高到低）:
+    1. 环境变量
+    2. 当前工作目录（或脚本所在目录）下的 .env 文件（不入库，见 .gitignore）
+
+环境变量:
+    DEEPSEEK_API_KEY            DeepSeek 开放平台 API Key（必填，查 DeepSeek 时）
+    DEEPSEEK_BASE_URL           (可选) DeepSeek API 基地址，默认 https://api.deepseek.com
+    VOLC_ACCESS_KEY             火山引擎 AccessKey ID（别名 VOLCENGINE_ACCESS_KEY）
+    VOLC_SECRET_KEY             火山引擎 Secret AccessKey（别名 VOLCENGINE_SECRET_KEY）
+    VOLC_REGION                 (可选) 签名区域，默认 cn-north-1
+    VOLC_BILLING_ENDPOINT       (可选) 费用中心 OpenAPI 地址，默认 https://billing.volcengineapi.com
+
+安全说明:
+    - 本脚本从不打印完整密钥；任何输出里密钥都会被掩码。
+    - 密钥只从环境变量或本地 .env 读取，.env 已被 .gitignore 忽略。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+# ---------------------------------------------------------------------------
+# 通用工具
+# ---------------------------------------------------------------------------
+
+TIMEOUT = 20
+
+
+def mask_key(value):
+    """掩码密钥：只保留前 4 位与后 4 位。"""
+    if not value:
+        return "<未设置>"
+    if len(value) <= 8:
+        return "*" * len(value)
+    return value[:4] + "*" * 8 + value[-4:]
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def load_dotenv(path: str) -> None:
+    """极简 .env 解析：KEY=VALUE 每行一个，# 开头为注释。已存在的环境变量优先。"""
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+
+
+def get_secret(*names):
+    """按顺序取第一个非空环境变量值。"""
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None
+
+
+def http_request(url, method="GET", body=None, headers=None, timeout=TIMEOUT):
+    """发起 HTTP 请求，返回 (status, json_or_none, raw_text)。"""
+    req = urllib.request.Request(url, data=body, method=method)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                return resp.status, json.loads(raw), raw
+            except json.JSONDecodeError:
+                return resp.status, None, raw
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            return e.code, json.loads(raw), raw
+        except json.JSONDecodeError:
+            return e.code, None, raw
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"网络错误: {e.reason}") from e
+
+
+# ---------------------------------------------------------------------------
+# DeepSeek 开放平台
+# ---------------------------------------------------------------------------
+# 官方文档: https://api-docs.deepseek.com/api/get-user-balance/
+# 接口: GET {base}/user/balance
+# 鉴权: Authorization: Bearer <DEEPSEEK_API_KEY>
+# 返回: is_available(bool) + balance_infos[]，每项含 currency / total_balance /
+#       granted_balance / topped_up_balance（金额字段为字符串）。
+
+DEEPSEEK_DEFAULT_BASE = "https://api.deepseek.com"
+
+
+def query_deepseek(api_key, base_url=DEEPSEEK_DEFAULT_BASE):
+    url = base_url.rstrip("/") + "/user/balance"
+    status, data, raw = http_request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+        },
+    )
+    if status != 200:
+        msg = _deepseek_error_message(data, raw)
+        raise RuntimeError(f"DeepSeek 接口返回 HTTP {status}: {msg}")
+    if not isinstance(data, dict) or "balance_infos" not in data:
+        raise RuntimeError(f"DeepSeek 返回格式异常: {raw[:300]}")
+    return data
+
+
+def _deepseek_error_message(data, raw):
+    if isinstance(data, dict):
+        err = data.get("error") or {}
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])
+        if data.get("message"):
+            return str(data["message"])
+    return raw.strip()[:300] or "(空响应)"
+
+
+def format_deepseek(data):
+    lines = []
+    lines.append(f"状态     : is_available = {data.get('is_available')} "
+                 f"({'余额充足，可调用 API' if data.get('is_available') else '余额不足，可能无法调用 API'})")
+    infos = data.get("balance_infos") or []
+    if not infos:
+        lines.append("币种明细 : (无 balance_infos 数据)")
+    for info in infos:
+        cur = info.get("currency", "?")
+        lines.append(f"币种 {cur}:")
+        lines.append(f"  总余额    total_balance     = {info.get('total_balance', '-')}")
+        lines.append(f"  赠送余额  granted_balance   = {info.get('granted_balance', '-')}")
+        lines.append(f"  充值余额  topped_up_balance = {info.get('topped_up_balance', '-')}")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 火山引擎费用中心 OpenAPI（billing.QueryBalanceAcct）
+# ---------------------------------------------------------------------------
+# 官方说明:
+#   - 文档中心(费用中心): https://docs.volcengine.com/docs/6269/...
+#   - 新版 OpenAPI 调用方法/签名机制: https://docs.volcengine.com/docs/6638/173358
+#   - 官方 SDK(Go) 实现: volcengine/volcengine-go-sdk 的 service/billing，
+#     volc-sdk-golang 的 base/sign.go（签名算法逐行对照该文件实现）。
+# 接口: POST https://billing.volcengineapi.com/
+#       Query: Action=QueryBalanceAcct&Version=2022-01-01
+#       Body:  {}（本接口无入参，Content-Type: application/json; charset=utf-8）
+# 鉴权: 火山引擎 OpenAPI 签名（HMAC-SHA256，类似 AWS SigV4），
+#       需要 VOLC_ACCESS_KEY / VOLC_SECRET_KEY。
+# 返回(Result): AccountID / AvailableBalance(可用余额) / CashBalance(现金余额) /
+#       FreezeAmount(冻结金额) / ArrearsBalance(欠费金额) / CreditLimit(信用额度)。
+#       金额字段为字符串。
+
+VOLC_DEFAULT_ENDPOINT = "https://billing.volcengineapi.com"
+VOLC_DEFAULT_REGION = "cn-north-1"
+VOLC_SERVICE = "billing"
+VOLC_VERSION = "2022-01-01"
+VOLC_ACTION = "QueryBalanceAcct"
+
+
+def _norm_query(query: dict) -> str:
+    """对齐 Go SDK normquery：url.Values.Encode() 后把 '+' 换成 '%20'。"""
+    return urllib.parse.urlencode(query).replace("+", "%20")
+
+
+def sign_v4(access_key, secret_key, service, region, host, method, path, query, body,
+            now=None):
+    """
+    按 volc-sdk-golang base/sign.go 的 GetSignRequest / getSignatureStr 逻辑实现。
+    返回需要发送的额外请求头字典（含 Authorization）。
+
+    now 参数仅用于测试（注入固定时间）；正常调用不传。
+    """
+    now = now or datetime.now(timezone.utc)
+    xdate = now.strftime("%Y%m%dT%H%M%SZ")  # Go: timeFormatV4 = "20060102T150405Z"
+    date = xdate[:8]                        # Go: tsDateV4
+    credential_scope = f"{date}/{region}/{service}/request"
+    content_type = "application/json; charset=utf-8"
+    body_hash = sha256_hex(body)
+
+    # 等价于 Go 的 requestSignMap：已有请求头 + X-Date/Host/Content-Type/X-Content-Sha256
+    sign_map = {
+        "content-type": content_type,
+        "host": host,
+        "x-date": xdate,
+        "x-content-sha256": body_hash,
+    }
+
+    # Go sortHeaders: content-type/content-md5/host/x-security-token 及所有 X-* 头参与签名
+    def is_signed(key: str) -> bool:
+        return key in ("content-type", "content-md5", "host", "x-security-token") or key.startswith("x-")
+
+    signed_headers = sorted(k for k in sign_map if is_signed(k))
+
+    # Go getCanonicalHeaders: 每行 "key:value\n"，host 去掉默认端口
+    canonical_headers = ""
+    for key in signed_headers:
+        value = sign_map[key].strip()
+        if key == "host" and ":" in value:
+            host_part, _, port = value.rpartition(":")
+            if port in ("80", "443"):
+                value = host_part
+        canonical_headers += f"{key}:{value}\n"
+
+    canonical_query = _norm_query(query)
+    canonical_request = "\n".join([
+        method,                       # POST
+        path,                         # /
+        canonical_query,              # Action=QueryBalanceAcct&Version=2022-01-01
+        canonical_headers,            # 以 \n 结尾，故 join 后与 signed headers 之间有空行
+        ";".join(signed_headers),
+        body_hash,
+    ])
+    hashed_canonical_request = sha256_hex(canonical_request.encode("utf-8"))
+
+    string_to_sign = "\n".join([
+        "HMAC-SHA256",
+        xdate,
+        credential_scope,
+        hashed_canonical_request,
+    ])
+
+    # Go signingKeyV4: 逐级 HMAC
+    k_date = hmac.new(secret_key.encode("utf-8"), date.encode("utf-8"), hashlib.sha256).digest()
+    k_region = hmac.new(k_date, region.encode("utf-8"), hashlib.sha256).digest()
+    k_service = hmac.new(k_region, service.encode("utf-8"), hashlib.sha256).digest()
+    k_signing = hmac.new(k_service, b"request", hashlib.sha256).digest()
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    authorization = (
+        f"HMAC-SHA256 Credential={access_key}/{credential_scope}, "
+        f"SignedHeaders={';'.join(signed_headers)}, Signature={signature}"
+    )
+
+    return {
+        "Host": host,
+        "Content-Type": content_type,
+        "X-Date": xdate,
+        "X-Content-Sha256": body_hash,
+        "Authorization": authorization,
+    }
+
+
+def query_volcengine(access_key, secret_key, region=VOLC_DEFAULT_REGION,
+                     endpoint=VOLC_DEFAULT_ENDPOINT):
+    parsed = urllib.parse.urlparse(endpoint)
+    host = parsed.netloc
+    if not host:
+        raise RuntimeError(f"火山引擎 endpoint 非法: {endpoint}")
+    path = parsed.path or "/"
+    query = {"Action": VOLC_ACTION, "Version": VOLC_VERSION}
+    body = b"{}"  # QueryBalanceAcct 无入参，发送空 JSON 对象（与官方 SDK 一致）
+
+    headers = sign_v4(
+        access_key, secret_key, VOLC_SERVICE, region, host, "POST", path, query, body,
+    )
+
+    url = f"{endpoint.rstrip('/')}{path}?{urllib.parse.urlencode(query)}"
+    status, data, raw = http_request(url, method="POST", body=body, headers=headers)
+
+    if status != 200:
+        msg = _volc_error_message(data, raw)
+        raise RuntimeError(f"火山引擎接口返回 HTTP {status}: {msg}")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"火山引擎返回格式异常: {raw[:300]}")
+    meta = data.get("ResponseMetadata") or {}
+    err = meta.get("Error")
+    if isinstance(err, dict) and err.get("Code"):
+        raise RuntimeError(f"火山引擎接口错误: [{err.get('Code')}] {err.get('Message', '')}")
+    result = data.get("Result") or data  # 兼容嵌套 Result 与顶层返回
+    if not isinstance(result, dict) or "AvailableBalance" not in result:
+        raise RuntimeError(f"火山引擎返回中未找到 AvailableBalance: {raw[:300]}")
+    return result, meta
+
+
+def _volc_error_message(data, raw):
+    if isinstance(data, dict):
+        meta = data.get("ResponseMetadata") or {}
+        err = meta.get("Error") or {}
+        if isinstance(err, dict) and err.get("Code"):
+            return f"[{err.get('Code')}] {err.get('Message', '')}"
+    return raw.strip()[:300] or "(空响应)"
+
+
+VOLC_FIELD_LABELS = [
+    ("AccountID", "账户ID"),
+    ("AvailableBalance", "可用余额 AvailableBalance"),
+    ("CashBalance", "现金余额 CashBalance"),
+    ("FreezeAmount", "冻结金额 FreezeAmount"),
+    ("ArrearsBalance", "欠费金额 ArrearsBalance"),
+    ("CreditLimit", "信用额度 CreditLimit"),
+]
+
+
+def format_volcengine(result):
+    lines = []
+    for field, label in VOLC_FIELD_LABELS:
+        if field in result:
+            lines.append(f"{label:<32} = {result[field]}")
+    if not lines:
+        lines.append("(未解析到余额字段)")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 主流程
+# ---------------------------------------------------------------------------
+
+def load_env() -> None:
+    """按优先级加载 .env：先脚本所在目录，再当前工作目录。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    load_dotenv(os.path.join(here, ".env"))
+    load_dotenv(os.path.join(os.getcwd(), ".env"))
+
+
+def run_deepseek(json_out):
+    api_key = get_secret("DEEPSEEK_API_KEY")
+    if not api_key:
+        raise RuntimeError("未找到 DEEPSEEK_API_KEY（环境变量或 .env）。"
+                           "可在 https://platform.deepseek.com 的 API Keys 页面创建。")
+    base = os.environ.get("DEEPSEEK_BASE_URL", DEEPSEEK_DEFAULT_BASE).rstrip("/")
+    if json_out:
+        return {"provider": "deepseek", "api_key_masked": mask_key(api_key), "data": query_deepseek(api_key, base)}
+    print("===== DeepSeek 开放平台 =====")
+    print(f"接口   : GET {base}/user/balance")
+    print(f"凭证   : DEEPSEEK_API_KEY = {mask_key(api_key)}")
+    print(format_deepseek(query_deepseek(api_key, base)))
+    return None
+
+
+def run_volc(json_out):
+    ak = get_secret("VOLC_ACCESS_KEY", "VOLCENGINE_ACCESS_KEY")
+    sk = get_secret("VOLC_SECRET_KEY", "VOLCENGINE_SECRET_KEY")
+    if not ak or not sk:
+        raise RuntimeError("未找到 VOLC_ACCESS_KEY / VOLC_SECRET_KEY（环境变量或 .env）。"
+                           "可在 https://console.volcengine.com/iam/keymanage 创建 API 访问密钥。")
+    region = os.environ.get("VOLC_REGION", VOLC_DEFAULT_REGION)
+    endpoint = os.environ.get("VOLC_BILLING_ENDPOINT", VOLC_DEFAULT_ENDPOINT)
+    if json_out:
+        result, meta = query_volcengine(ak, sk, region, endpoint)
+        return {"provider": "volc", "keys_masked": {"access": mask_key(ak), "secret": mask_key(sk)},
+                "data": result, "metadata": meta}
+    print("===== 火山引擎（费用中心 billing.QueryBalanceAcct）=====")
+    print(f"接口   : POST {endpoint}/  (Action=QueryBalanceAcct, Version=2022-01-01)")
+    print(f"凭证   : VOLC_ACCESS_KEY = {mask_key(ak)} / VOLC_SECRET_KEY = {mask_key(sk)}")
+    print(f"区域   : {region}")
+    result, meta = query_volcengine(ak, sk, region, endpoint)
+    print(format_volcengine(result))
+    return None
+
+
+def main(argv):
+    args = [a for a in argv if not a.startswith("-")]
+    json_out = "--json" in argv
+    target = args[0] if args else "all"
+    if target not in ("all", "deepseek", "volc"):
+        print(__doc__)
+        sys.exit(2)
+
+    load_env()
+    results = {}
+    exit_code = 0
+
+    if target in ("all", "deepseek"):
+        try:
+            r = run_deepseek(json_out)
+            if r is not None:
+                results["deepseek"] = r
+        except Exception as e:  # noqa: BLE001 - 统一收口为清晰报错
+            print(f"[DeepSeek] 查询失败: {e}", file=sys.stderr)
+            exit_code = 1
+
+    if target in ("all", "volc"):
+        try:
+            r = run_volc(json_out)
+            if r is not None:
+                results["volc"] = r
+        except Exception as e:  # noqa: BLE001
+            print(f"[火山引擎] 查询失败: {e}", file=sys.stderr)
+            exit_code = 1
+
+    if json_out:
+        print(json.dumps({"results": results, "ok": exit_code == 0}, ensure_ascii=False, indent=2))
+
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
