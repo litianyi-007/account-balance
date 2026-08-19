@@ -1,13 +1,13 @@
 # Token · 账户余额查询工具 / Account Balance Menu Bar App
 
-> 🛠️ **Developed by DeepSeek Harness on ClawHive** ｜ 由 DeepSeek Harness（ClawHive 平台）开发
+> 🛠️ **dev by DeepSeek Harness on ClawHive** · 由 DeepSeek Harness 在 ClawHive 上开发
 
 <p align="left">
-  <img src="docs/brand/deepseek-harness.png" width="76" height="76" alt="DeepSeek Harness 黑鲸标识 / Black Whale" title="DeepSeek Harness — 黑鲸 / Black Whale"/>
+  <a href="https://github.com/deepseek-ai/deepseek-harness" title="DeepSeek Harness 黑鲸"><img src="docs/brand/deepseek-harness-whale.svg" width="76" height="76" alt="DeepSeek Harness 黑鲸 / Black Whale" title="DeepSeek Harness — 黑鲸 / Black Whale"/></a>
   &nbsp;&nbsp;
-  <img src="docs/brand/clawhive-kingcrab.png" width="76" height="76" alt="ClawHive 帝王蟹产品标识 / King Crab" title="ClawHive — 帝王蟹 / King Crab"/>
+  <a href="http://yunxin.163.com/promotion/clawhive" title="ClawHive 帝王蟹（网易智企）"><img src="docs/brand/clawhive-crab.png" width="76" height="76" alt="ClawHive 帝王蟹产品标识 / King Crab" title="ClawHive — 帝王蟹 / King Crab"/></a>
   &nbsp;
-  <sub><i>标识来源 / Sources: DeepSeek 官网 deepseek.com · ClawHive 官网 clawhive.com（ClawHive.app 应用图标）</i></sub>
+  <sub><i>标识来源 / Sources: DeepSeek Harness 官方仓库 deepseek-ai/deepseek-harness · ClawHive 官方推广页 yunxin.163.com/promotion/clawhive（网易智企）</i></sub>
 </p>
 
 > 一个同时查询 **DeepSeek 开放平台** 与 **火山引擎（Volcengine）** 账户余额的
