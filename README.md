@@ -2,6 +2,14 @@
 
 > 🛠️ **Developed by DeepSeek Harness on ClawHive** ｜ 由 DeepSeek Harness（ClawHive 平台）开发
 
+<p align="left">
+  <img src="docs/brand/deepseek-harness.png" width="76" height="76" alt="DeepSeek Harness 黑鲸标识 / Black Whale" title="DeepSeek Harness — 黑鲸 / Black Whale"/>
+  &nbsp;&nbsp;
+  <img src="docs/brand/clawhive-kingcrab.png" width="76" height="76" alt="ClawHive 帝王蟹产品标识 / King Crab" title="ClawHive — 帝王蟹 / King Crab"/>
+  &nbsp;
+  <sub><i>标识来源 / Sources: DeepSeek 官网 deepseek.com · ClawHive 官网 clawhive.com（ClawHive.app 应用图标）</i></sub>
+</p>
+
 > 一个同时查询 **DeepSeek 开放平台** 与 **火山引擎（Volcengine）** 账户余额的
 > 轻量工具：纯 Python 标准库 CLI + 原生 macOS 菜单栏应用（SwiftUI）。
 >
