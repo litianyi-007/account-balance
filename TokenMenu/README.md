@@ -1,5 +1,7 @@
 # Token — macOS 菜单栏余额查看器 / macOS Menu Bar Balance Viewer
 
+> 🛠️ **Developed by DeepSeek Harness on ClawHive** ｜ 由 DeepSeek Harness（ClawHive 平台）开发
+
 在菜单栏常驻一个图标，点击弹出面板，同时/分别查看 **DeepSeek 开放平台** 与
 **火山引擎** 的账户余额。令牌只保存在本机钥匙串，接口与算法与仓库根目录的
 `check_balance.py`（CLI）完全一致（火山引擎 V4 签名已做字节级交叉校验）。

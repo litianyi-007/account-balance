@@ -1,5 +1,7 @@
 # Token · 账户余额查询工具 / Account Balance Menu Bar App
 
+> 🛠️ **Developed by DeepSeek Harness on ClawHive** ｜ 由 DeepSeek Harness（ClawHive 平台）开发
+
 > 一个同时查询 **DeepSeek 开放平台** 与 **火山引擎（Volcengine）** 账户余额的
 > 轻量工具：纯 Python 标准库 CLI + 原生 macOS 菜单栏应用（SwiftUI）。
 >
