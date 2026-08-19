@@ -7,7 +7,7 @@
   &nbsp;&nbsp;
   <a href="http://yunxin.163.com/promotion/clawhive" title="ClawHive 帝王蟹（网易智企）"><img src="docs/brand/clawhive-crab.png" width="76" height="76" alt="ClawHive 帝王蟹产品标识 / King Crab" title="ClawHive — 帝王蟹 / King Crab"/></a>
   &nbsp;
-  <sub><i>标识来源 / Sources: DeepSeek Harness 官方仓库 deepseek-ai/deepseek-harness · ClawHive 官方推广页 yunxin.163.com/promotion/clawhive（网易智企）</i></sub>
+  <sub><i>标识来源 / Sources: DeepSeek Harness 官方仓库 deepseek-ai/deepseek-harness · ClawHive 官方应用图标（clawhive-app resources/tray/tray-icon.png）</i></sub>
 </p>
 
 > 一个同时查询 **DeepSeek 开放平台** 与 **火山引擎（Volcengine）** 账户余额的
