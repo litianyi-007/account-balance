@@ -1,0 +1,19 @@
+TokenMenu/Sources/TokenCore/DebugLog.swift
+  s_4b86017b28a542::t_5d23e13254e45a 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b5b1c40984fe2995c91fec3ffe24dda63fe517ff",
+  "prompts": {},
+  "sessions": {
+    "s_4b86017b28a542": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "f45fde73-a8e0-48b2-ac67-69c895a456e2",
+        "model": "grok-4.6"
+      },
+      "human_author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}
