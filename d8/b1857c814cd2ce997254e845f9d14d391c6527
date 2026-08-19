@@ -1,0 +1,16 @@
+README.md
+  h_f7edc9edffde80 3,6,8,10
+docs/brand/deepseek-harness-whale.svg
+  h_f7edc9edffde80 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "d8b1857c814cd2ce997254e845f9d14d391c6527",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}
