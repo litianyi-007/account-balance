@@ -129,6 +129,15 @@ swift test          # signature vectors, decoding, summary math, diagnostics
 
 ## 📄 Changelog / 更新记录
 
+### v1.0.1 (2026-08-19)
+- Fixed: panel-open refresh race — `onAppear` + `becomeKey` double-triggered refreshes
+  cancelled each other, so re-opening the panel later showed "查询失败" (all requests
+  `CancellationError`). `kickRefresh` now reuses the in-flight task instead of cancelling.
+- UX: stale-while-revalidate — opening the panel shows the last-known balance instantly
+  while re-querying in the background; a failed refresh keeps the last data and shows a
+  hint instead of an error card.
+- Panel opens now always force a fresh query (no more 30-second cache window).
+
 ### v1.0.0 (2026-08-19)
 - Fixed: menu bar panel now actually renders balance data — root causes were
   a zero-height `ScrollView` inside the `MenuBarExtra` window, a SwiftUI layout loop,
