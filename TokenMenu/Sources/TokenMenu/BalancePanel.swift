@@ -30,17 +30,18 @@ struct BalancePanel: View {
         .frame(width: 400)
         .onAppear {
             DebugLog.log("panel: onAppear fired")
-            store.kickRefresh()
+            // 每次打开面板：先显示上次数据（store 状态未变），同时强制重新请求刷新
+            store.kickRefresh(force: true)
         }
         // 设置窗口保存/清除令牌后 → 立即刷新（面板开着也能实时更新）
         .onReceive(NotificationCenter.default.publisher(for: .tokenCredentialsDidChange)) { _ in
             DebugLog.log("panel: credentials-did-change received")
             store.kickRefresh(force: true)
         }
-        // 面板窗口重新成为 key（再次点开）→ 自动刷新
+        // 面板窗口重新成为 key（再次点开）→ 强制刷新（与 onAppear 双触发时复用同一任务）
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             DebugLog.log("panel: window became key")
-            store.kickRefresh()
+            store.kickRefresh(force: true)
         }
     }
 
@@ -61,7 +62,7 @@ struct BalancePanel: View {
                     DebugLog.log("panel: manual refresh tapped")
                     store.kickRefresh(force: true)
                 } label: {
-                    if store.isLoading {
+                    if store.isLoading || store.isBackgroundRefreshing {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: "arrow.clockwise")
@@ -117,7 +118,10 @@ struct BalancePanel: View {
     private var footer: some View {
         VStack(spacing: 4) {
             HStack {
-                if let t = store.lastUpdated {
+                if store.isBackgroundRefreshing {
+                    Label("正在更新…", systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.secondary)
+                } else if let t = store.lastUpdated {
                     Label("上次更新 \(t.formatted(date: .omitted, time: .standard))", systemImage: "clock")
                 } else {
                     Text("尚未查询")
@@ -134,6 +138,13 @@ struct BalancePanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("退出 Token")
+            }
+            // 后台刷新失败但保留有上次数据时的提示
+            if let msg = store.lastRefreshFailedMessage {
+                Label(msg, systemImage: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             // 诊断行：显示两侧原始状态，便于定位问题（正式版可保留，信息量有用）
             Text(store.debugStatus)

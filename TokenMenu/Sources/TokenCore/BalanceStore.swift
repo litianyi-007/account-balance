@@ -183,7 +183,12 @@ public final class BalanceStore: ObservableObject {
 
     /// 刷新入口（供视图调用）。force 时无视缓存直接全量刷新。
     public func kickRefresh(force: Bool = false) {
-        refreshTask?.cancel()
+        // 已有刷新任务在跑时直接复用（不取消）。面板 onAppear 与窗口 becomeKey
+        // 会几乎同时各触发一次；若互相 cancel，进行中的网络请求会全部失败。
+        if refreshTask != nil {
+            DebugLog.log("kickRefresh: reuse running task (force=\(force))")
+            return
+        }
         refreshTask = Task { [weak self] in
             guard let self else { return }
             if force {
@@ -191,6 +196,7 @@ public final class BalanceStore: ObservableObject {
             } else {
                 await self.refreshIfStale()
             }
+            self.refreshTask = nil
         }
     }
 
@@ -208,24 +214,43 @@ public final class BalanceStore: ObservableObject {
     }
 
     public func refreshAll() async {
-        guard !refreshing else {
+        guard !refreshInFlight else {
             DebugLog.log("refreshAll skipped (already refreshing)")
             return
         }
-        refreshing = true
-        defer { refreshing = false }
+        refreshInFlight = true
+        defer { refreshInFlight = false }
         DebugLog.log("refreshAll start")
+        lastRefreshFailedMessage = nil
+        isBackgroundRefreshing = hasLoadedData
+        defer { isBackgroundRefreshing = false }
         await refresh(.deepseek)
         await refresh(.volc)
         DebugLog.log("refreshAll done")
     }
 
-    private var refreshing = false
+    private var refreshInFlight = false
+
+    /// 后台刷新中：已有上次数据时，刷新期间仍显示旧数据（不切 loading），
+    /// UI 用此标志提示"刷新中"。
+    @Published public private(set) var isBackgroundRefreshing = false
+
+    /// 最近一次后台刷新失败提示：有上次数据可显示时非空（数据未丢失）。
+    @Published public private(set) var lastRefreshFailedMessage: String?
+
+    /// 是否已有可显示的加载结果（stale-while-revalidate 的依据）。
+    private var hasLoadedData: Bool {
+        if case .loaded = deepseek { return true }
+        if case .loaded = volc { return true }
+        return false
+    }
 
     public func refresh(_ provider: Provider) async {
         switch provider {
         case .deepseek:
-            deepseek = .loading
+            // stale-while-revalidate：已有数据则刷新期间保持显示，失败也不覆盖
+            let hasStaleData = { if case .loaded = deepseek { return true } else { return false } }()
+            if !hasStaleData { deepseek = .loading }
             let envKey = env(["DEEPSEEK_API_KEY"])
             let keychainKey = await keychainAsync(KeychainStore.Account.deepseekAPIKey)
             let key = envKey ?? keychainKey
@@ -238,17 +263,24 @@ public final class BalanceStore: ObservableObject {
                 lastUpdated = Date()
                 return
             }
-            DebugLog.log("deepseek: querying (key len=\(key.count))")
+            DebugLog.log("deepseek: querying (key len=\(key.count), stale=\(hasStaleData))")
             do {
                 let b = try await DeepSeekClient().fetchBalance(apiKey: key)
                 deepseek = .loaded(b)
                 DebugLog.log("deepseek: loaded \(b.balance_infos.map { "\($0.currency)=\($0.total_balance)" })")
             } catch {
-                deepseek = .failed(error.localizedDescription)
-                DebugLog.log("deepseek: failed \(error.localizedDescription)")
+                if hasStaleData {
+                    // 保留上次数据，仅提示刷新失败
+                    DebugLog.log("deepseek: refresh failed, keeping stale data: \(error.localizedDescription)")
+                    lastRefreshFailedMessage = "刷新失败，当前显示上次数据"
+                } else {
+                    deepseek = .failed(error.localizedDescription)
+                    DebugLog.log("deepseek: failed \(error.localizedDescription)")
+                }
             }
         case .volc:
-            volc = .loading
+            let hasStaleData = { if case .loaded = volc { return true } else { return false } }()
+            if !hasStaleData { volc = .loading }
             let envAK = env(["VOLC_ACCESS_KEY", "VOLCENGINE_ACCESS_KEY"])
             let envSK = env(["VOLC_SECRET_KEY", "VOLCENGINE_SECRET_KEY"])
             let keychainAK = await keychainAsync(KeychainStore.Account.volcAccessKey)
@@ -266,14 +298,19 @@ public final class BalanceStore: ObservableObject {
                 lastUpdated = Date()
                 return
             }
-            DebugLog.log("volc: querying (ak=\(ak.count) sk=\(sk.count))")
+            DebugLog.log("volc: querying (ak=\(ak.count) sk=\(sk.count), stale=\(hasStaleData))")
             do {
                 let r = try await VolcClient().fetchBalance(accessKey: ak, secretKey: sk)
                 volc = .loaded(r)
                 DebugLog.log("volc: loaded Available=\(r.AvailableBalance ?? "nil")")
             } catch {
-                volc = .failed(error.localizedDescription)
-                DebugLog.log("volc: failed \(error.localizedDescription)")
+                if hasStaleData {
+                    DebugLog.log("volc: refresh failed, keeping stale data: \(error.localizedDescription)")
+                    lastRefreshFailedMessage = "刷新失败，当前显示上次数据"
+                } else {
+                    volc = .failed(error.localizedDescription)
+                    DebugLog.log("volc: failed \(error.localizedDescription)")
+                }
             }
         }
         lastUpdated = Date()

@@ -30,7 +30,8 @@
   - **All / 全部**: combined CNY total and per-provider overview rows (click a row to focus it);
   - **DeepSeek**: available balance (total, CNY first), granted / topped-up breakdown, per-currency details;
   - **Volcengine**: available balance + **credit limit**, cash / frozen / arrears breakdown, account ID and all fields returned by the API;
-  - refresh on open, manual refresh, auto refresh after saving tokens in Settings.
+  - **stale-while-revalidate**: every panel open shows the last-known data instantly, then
+    re-queries in the background; a failed refresh keeps the last data with a hint (never blanks).
 - **CLI (`check_balance.py`)** — `all` / `deepseek` / `volc`, `--json` output, masks every key in output.
 - **Security first** — credentials are read from environment variables or the macOS Keychain only;
   every printed key is masked; `.env` is gitignored.
