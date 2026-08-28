@@ -11,6 +11,7 @@ public enum KeychainStore {
         public static let deepseekAPIKey = "deepseek.api_key"
         public static let volcAccessKey = "volc.access_key"
         public static let volcSecretKey = "volc.secret_key"
+        public static let zhipuAPIKey = "zhipu.api_key"
     }
 
     private static func baseQuery(account: String) -> [String: Any] {

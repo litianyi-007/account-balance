@@ -102,6 +102,7 @@ struct BalancePanel: View {
                 SummaryCard(store: store)
                 ProviderSummaryRow(provider: .deepseek, store: store)
                 ProviderSummaryRow(provider: .volc, store: store)
+                ProviderSummaryRow(provider: .zhipu, store: store)
                 if !store.anyConfigured {
                     WelcomeCard()
                 }
@@ -109,6 +110,8 @@ struct BalancePanel: View {
                 DeepSeekCardView(store: store)
             case .volc:
                 VolcCardView(store: store)
+            case .zhipu:
+                ZhipuCardView(store: store)
             }
         }
     }
@@ -174,7 +177,7 @@ struct SummaryCard: View {
                     .font(.system(.subheadline, design: .rounded))
                     .fontWeight(.semibold)
                 Spacer()
-                Text("DeepSeek \(store.deepseekStatusText) · 火山 \(store.volcStatusText)")
+                Text("DeepSeek \(store.deepseekStatusText) · 火山 \(store.volcStatusText) · 智谱 \(store.zhipuStatusText)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -293,6 +296,26 @@ struct ProviderSummaryRow: View {
                 return RowInfo(color: arrears > 0 ? .red : .green,
                                status: arrears > 0 ? "有欠费" : "正常",
                                amount: amount)
+            }
+        case .zhipu:
+            switch store.zhipu {
+            case .idle, .loading:
+                return RowInfo(color: .orange, status: "查询中…", amount: "——")
+            case .notConfigured:
+                return RowInfo(color: .gray, status: "未配置", amount: "——")
+            case .failed:
+                return RowInfo(color: .red, status: "查询失败", amount: "——")
+            case .loaded(let q):
+                let pct = ZhipuQuotaHelper.tokensWindowPercentage(q)
+                let color: Color = {
+                    guard let pct else { return .green }
+                    if pct >= 90 { return .red }
+                    if pct >= 70 { return .yellow }
+                    return .green
+                }()
+                let status = q.data?.level ?? "正常"
+                let amount = pct.map { "已用 " + ZhipuQuotaHelper.percent($0) } ?? "——"
+                return RowInfo(color: color, status: status, amount: amount)
             }
         }
     }
@@ -572,5 +595,147 @@ struct WelcomeCard: View {
                         .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
                 )
         )
+    }
+}
+
+// MARK: - 智谱卡片
+
+struct ZhipuCardView: View {
+    @ObservedObject var store: BalanceStore
+
+    private var cred: BalanceStore.CredInfo { store.credInfo(for: .zhipu) }
+
+    var body: some View {
+        Group {
+            switch store.zhipu {
+            case .idle, .loading:
+                CardShell(title: "智谱开放平台", subtitle: cred.masked, dot: .orange, dotLabel: "查询中") {
+                    HStack { ProgressView().controlSize(.small); Text("正在查询配额…").font(.callout).foregroundStyle(.secondary) }
+                        .padding(.vertical, 4)
+                }
+            case .notConfigured:
+                CardShell(title: "智谱开放平台", subtitle: cred.masked, dot: .gray, dotLabel: "未配置") {
+                    HStack {
+                        Text("尚未配置 API Key，去设置里填写后即可查询配额。")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("去设置", action: SettingsWindowController.open)
+                    }
+                }
+            case .failed(let message):
+                CardShell(title: "智谱开放平台", subtitle: cred.masked, dot: .red, dotLabel: "失败") {
+                    StateLine(text: message) { store.kickRefresh(force: true) }
+                }
+            case .loaded(let quota):
+                loadedBody(quota)
+            }
+        }
+    }
+
+    private func loadedBody(_ q: ZhipuQuota) -> some View {
+        let pct = ZhipuQuotaHelper.tokensWindowPercentage(q)
+        let level = q.data?.level
+        let pctColor: Color = {
+            guard let pct else { return .green }
+            if pct >= 90 { return .red }
+            if pct >= 70 { return .yellow }
+            return .green
+        }()
+        return CardShell(
+            title: "智谱开放平台",
+            subtitle: cred.masked,
+            dot: pctColor,
+            dotLabel: level.map { "档位 \($0)" } ?? "可用"
+        ) {
+            HStack(alignment: .firstTextBaseline) {
+                if let pct {
+                    Text(ZhipuQuotaHelper.percent(pct))
+                        .font(.system(.title2, design: .rounded)).fontWeight(.semibold)
+                        .foregroundStyle(pctColor)
+                } else {
+                    Text("——")
+                        .font(.system(.title2, design: .rounded)).fontWeight(.semibold)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("5h Token 已用")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                if let weekly = ZhipuQuotaHelper.weeklyPercentage(q) {
+                    Text("周配额 \(ZhipuQuotaHelper.percent(weekly))")
+                } else {
+                    Text("周配额 无")
+                }
+                if let time = ZhipuQuotaHelper.timeLimit(q), let p = time.percentage {
+                    Text("时间额度 \(ZhipuQuotaHelper.percent(p))")
+                }
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            DisclosureGroup("明细") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(detailRows(q)) { row in
+                        fieldRow(row.label, row.value)
+                    }
+                    if (q.data?.limits ?? []).isEmpty {
+                        Text("接口未返回配额明细").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("智谱无公开余额 API · 此处为 GLM Coding Plan 配额").font(.caption2).foregroundStyle(.tertiary)
+                }
+                .padding(.top, 2)
+            }
+            .font(.caption)
+        }
+    }
+
+    private struct DetailRow: Identifiable {
+        let id = UUID()
+        let label: String
+        let value: String
+    }
+
+    private func detailRows(_ q: ZhipuQuota) -> [DetailRow] {
+        var rows: [DetailRow] = []
+        if let level = q.data?.level {
+            rows.append(DetailRow(label: "套餐档位", value: level))
+        }
+        for limit in q.data?.limits ?? [] {
+            let text = [
+                limit.percentage.map { "已用 " + ZhipuQuotaHelper.percent($0) } ?? "—",
+                limit.nextResetTime.map { "重置 \($0)" },
+            ].compactMap { $0 }.joined(separator: " · ")
+            rows.append(DetailRow(label: limitName(limit), value: text))
+            for detail in limit.usageDetails ?? [] {
+                rows.append(DetailRow(
+                    label: "  模型 \(detail.modelCode ?? "?")",
+                    value: detail.usage.map { "\($0)%" } ?? "—"))
+            }
+        }
+        return rows
+    }
+
+    private func limitName(_ limit: ZhipuLimit) -> String {
+        switch limit.type {
+        case "TOKENS_LIMIT":
+            if limit.unit == 3 { return "5h Token 窗口" }
+            if limit.unit == 6 { return "周配额" }
+            return "Token 额度"
+        case "TIME_LIMIT":
+            return "时间额度"
+        default:
+            return limit.type ?? "额度"
+        }
+    }
+
+    private func fieldRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.medium)
+        }
+        .font(.caption)
     }
 }

@@ -9,8 +9,10 @@ struct SettingsView: View {
     @State private var dsKey = ""
     @State private var volcAK = ""
     @State private var volcSK = ""
+    @State private var zhipuKey = ""
     @State private var dsTest: TestOutcome?
     @State private var volcTest: TestOutcome?
+    @State private var zhipuTest: TestOutcome?
     @State private var saveNote: String?
 
     enum TestOutcome: Equatable {
@@ -78,6 +80,33 @@ struct SettingsView: View {
                 Text("火山引擎")
             } footer: {
                 Text("AK/SK 在 https://console.volcengine.com/iam/keymanage 创建；查询余额需费用中心只读权限。")
+            }
+
+            Section {
+                LabeledContent("API Key") {
+                    SecureField("…", text: $zhipuKey)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 300)
+                }
+                statusLine(
+                    configured: KeychainStore.load(KeychainStore.Account.zhipuAPIKey),
+                    test: zhipuTest
+                )
+                HStack {
+                    Button("测试连接") { testZhipu() }
+                    Button("保存到钥匙串") { saveZhipu() }
+                    if KeychainStore.load(KeychainStore.Account.zhipuAPIKey) != nil {
+                        Button("清除", role: .destructive) {
+                            KeychainStore.delete(KeychainStore.Account.zhipuAPIKey)
+                            saveNote = "已清除智谱令牌"
+                            notifyCredentialsChanged()
+                        }
+                    }
+                }
+            } header: {
+                Text("智谱开放平台（bigmodel.cn）")
+            } footer: {
+                Text("API Key 在 https://open.bigmodel.cn/userkey/apikey 创建；查询的是 GLM Coding Plan 配额（智谱无公开余额 API）。")
             }
 
             Section {
@@ -186,6 +215,40 @@ struct SettingsView: View {
             saveNote = "火山引擎令牌已保存到钥匙串"
             volcAK = ""
             volcSK = ""
+            notifyCredentialsChanged()
+        } else {
+            saveNote = "钥匙串写入失败"
+        }
+    }
+
+    // MARK: - 智谱
+
+    private func testZhipu() {
+        let key = zhipuKey.isEmpty ? KeychainStore.load(KeychainStore.Account.zhipuAPIKey) : zhipuKey
+        guard let key, !key.isEmpty else {
+            zhipuTest = .fail("请先填写 API Key")
+            return
+        }
+        zhipuTest = nil
+        Task {
+            do {
+                let q = try await ZhipuClient().fetchQuota(apiKey: key)
+                let pct = ZhipuQuotaHelper.tokensWindowPercentage(q)
+                zhipuTest = .ok("连接成功，5h Token 已用 \(pct.map(ZhipuQuotaHelper.percent) ?? "?")")
+            } catch {
+                zhipuTest = .fail(error.localizedDescription)
+            }
+        }
+    }
+
+    private func saveZhipu() {
+        guard !zhipuKey.isEmpty else {
+            saveNote = "智谱 API Key 为空，未保存"
+            return
+        }
+        if KeychainStore.save(zhipuKey, account: KeychainStore.Account.zhipuAPIKey) {
+            saveNote = "智谱令牌已保存到钥匙串"
+            zhipuKey = ""
             notifyCredentialsChanged()
         } else {
             saveNote = "钥匙串写入失败"

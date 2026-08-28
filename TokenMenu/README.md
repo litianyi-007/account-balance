@@ -2,18 +2,20 @@
 
 > 🛠️ **Developed by DeepSeek Harness on ClawHive** ｜ 由 DeepSeek Harness（ClawHive 平台）开发
 
-在菜单栏常驻一个图标，点击弹出面板，同时/分别查看 **DeepSeek 开放平台** 与
-**火山引擎** 的账户余额。令牌只保存在本机钥匙串，接口与算法与仓库根目录的
-`check_balance.py`（CLI）完全一致（火山引擎 V4 签名已做字节级交叉校验）。
+在菜单栏常驻一个图标，点击弹出面板，同时/分别查看 **DeepSeek 开放平台**、
+**火山引擎** 与 **智谱（bigmodel.cn）** 的账户余额/配额。令牌只保存在本机钥匙串，
+接口与算法与仓库根目录的 `check_balance.py`（CLI）完全一致（火山引擎 V4 签名已做字节级交叉校验）。
 
-A native macOS menu bar app (SwiftUI) showing DeepSeek & Volcengine account balances.
-Credentials live in the Keychain; signing logic is byte-level identical to the Python CLI.
+A native macOS menu bar app (SwiftUI) showing DeepSeek / Volcengine balances and the
+Zhipu GLM Coding Plan quota. Credentials live in the Keychain; signing logic is
+byte-level identical to the Python CLI.
 
 | 截图 / Screenshot | 说明 |
 |---|---|
 | ![All](../docs/screenshots/screenshot-all.png) | 全部视图：两侧 CNY 合计 + 概览行 / All: combined CNY total + overview rows |
 | ![DeepSeek](../docs/screenshots/screenshot-deepseek.png) | DeepSeek tab |
 | ![Volc](../docs/screenshots/screenshot-volc.png) | 火山引擎 tab（含信用额度）/ Volcengine tab incl. credit limit |
+| ![Zhipu](../docs/screenshots/screenshot-zhipu.png) | 智谱 tab（GLM Coding Plan 配额）/ Zhipu tab (quota) |
 | ![Settings](../docs/screenshots/screenshot-settings.png) | 设置窗口 / Settings window |
 
 ## 交互设计
@@ -28,6 +30,9 @@ Credentials live in the Keychain; signing logic is byte-level identical to the P
     赠送 / 充值构成、多币种明细（可展开）、未配置 / 失败引导；
   - **火山引擎**：该侧完整卡片 —— 状态点（正常 / 有欠费）、**可用余额 + 信用额度**、
     现金 / 冻结 / 欠费构成、账户 ID 与全部科目明细（可展开）、未配置 / 失败引导；
+  - **智谱**：该侧完整卡片 —— 状态点（按已用% 红/黄/绿）、**GLM Coding Plan 配额**（套餐档位、
+    5h Token 窗口已用%、周配额、时间额度与按模型 usage 明细，可展开）；智谱无公开余额 API，
+    此处展示官方配额接口：`GET {base}/api/monitor/usage/quota/limit`；
   - 右上角刷新按钮；
   - **数据保鲜**（stale-while-revalidate）：每次打开面板先立即显示上次查询到的数据，
     同时后台重新请求；刷新成功即更新，刷新失败保留旧数据并在底部提示

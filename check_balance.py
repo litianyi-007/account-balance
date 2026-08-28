@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-查询 DeepSeek 开放平台与火山引擎（Volcengine）账户余额。
+查询 DeepSeek、火山引擎（Volcengine）与智谱（bigmodel.cn）的账户余额/配额。
 纯 Python 标准库实现，无第三方依赖（Python >= 3.8 即可）。
 
 用法:
-    python3 check_balance.py              # 查询两边（等价于 all）
-    python3 check_balance.py all          # 查询两边
+    python3 check_balance.py              # 查询全部（等价于 all）
+    python3 check_balance.py all          # 查询全部
     python3 check_balance.py deepseek     # 只查 DeepSeek
     python3 check_balance.py volc         # 只查火山引擎
+    python3 check_balance.py zhipu        # 只查智谱 GLM Coding Plan 配额
     python3 check_balance.py all --json   # JSON 输出（机器可读）
 
 凭证来源（优先级从高到低）:
@@ -22,6 +23,9 @@
     VOLC_SECRET_KEY             火山引擎 Secret AccessKey（别名 VOLCENGINE_SECRET_KEY）
     VOLC_REGION                 (可选) 签名区域，默认 cn-north-1
     VOLC_BILLING_ENDPOINT       (可选) 费用中心 OpenAPI 地址，默认 https://billing.volcengineapi.com
+    ZHIPU_API_KEY               智谱开放平台 API Key（别名 BIGMODEL_API_KEY，查智谱时）
+    ZHIPU_BASE_URL              (可选) 智谱配额接口基地址，默认 https://open.bigmodel.cn，
+                                国际站可设 https://api.z.ai
 
 安全说明:
     - 本脚本从不打印完整密钥；任何输出里密钥都会被掩码。
@@ -332,6 +336,85 @@ def format_volcengine(result):
 
 
 # ---------------------------------------------------------------------------
+# 智谱开放平台（bigmodel.cn）GLM Coding Plan 配额
+# ---------------------------------------------------------------------------
+# 说明：智谱没有公开的"现金余额" API；官方消费明细仅在网页财务总览
+# （https://open.bigmodel.cn/finance/overview）可见。
+# 本工具使用官方配额接口（第三方长期实测）：
+#   GET {base}/api/monitor/usage/quota/limit
+#   鉴权: Authorization: Bearer <API_KEY> （国内站裸 key 亦可）
+#   返回: {success, data: {level, limits:[
+#            {type:"TOKENS_LIMIT", unit:3|6, percentage, nextResetTime, usageDetails},
+#            {type:"TIME_LIMIT", percentage, nextResetTime, usageDetails:[{modelCode, usage}]}]}}
+
+ZHIPU_DEFAULT_BASE = "https://open.bigmodel.cn"   # 国际站: https://api.z.ai
+
+
+def query_zhipu(api_key, base_url=ZHIPU_DEFAULT_BASE):
+    url = base_url.rstrip("/") + "/api/monitor/usage/quota/limit"
+    status, data, raw = http_request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+        },
+    )
+    if status in (401, 403):
+        raise RuntimeError(f"智谱接口鉴权失败（HTTP {status}）: 请检查 ZHIPU_API_KEY 是否有效")
+    if status != 200:
+        msg = (data or {}).get("message") if isinstance(data, dict) else None
+        raise RuntimeError(f"智谱接口返回 HTTP {status}: {msg or raw.strip()[:200]}")
+    if not isinstance(data, dict) or data.get("success") is False:
+        raise RuntimeError(f"智谱接口返回异常: {raw[:200]}")
+    return data
+
+
+def format_zhipu(data):
+    d = data.get("data") or {}
+    lines = []
+    level = d.get("level")
+    lines.append(f"套餐档位 : {level if level else '(未知)'}")
+    limits = d.get("limits") or []
+    if not limits:
+        lines.append("配额明细 : (接口未返回 limits)")
+    for lim in limits:
+        kind = lim.get("type")
+        pct = lim.get("percentage")
+        reset = lim.get("nextResetTime")
+        reset_txt = f"，重置 {reset}" if reset else ""
+        if kind == "TOKENS_LIMIT":
+            unit = lim.get("unit")
+            if unit == 3:
+                lines.append(f"5h Token : 已用 {pct}%{reset_txt}")
+            elif unit == 6:
+                lines.append(f"周配额   : 已用 {pct}%{reset_txt}")
+            else:
+                lines.append(f"Token 额度(unit={unit}): 已用 {pct}%{reset_txt}")
+        elif kind == "TIME_LIMIT":
+            lines.append(f"时间额度 : 已用 {pct}%{reset_txt}")
+        else:
+            lines.append(f"{kind or '?':<9}: 已用 {pct}%{reset_txt}")
+    return "\n".join(lines)
+
+
+def run_zhipu(json_out):
+    api_key = get_secret("ZHIPU_API_KEY", "BIGMODEL_API_KEY")
+    if not api_key:
+        raise RuntimeError("未找到 ZHIPU_API_KEY（环境变量或 .env）。"
+                           "可在 https://open.bigmodel.cn/userkey/apikey 创建 API Key。")
+    base = os.environ.get("ZHIPU_BASE_URL", ZHIPU_DEFAULT_BASE).rstrip("/")
+    if json_out:
+        return {"provider": "zhipu", "api_key_masked": mask_key(api_key),
+                "data": query_zhipu(api_key, base)}
+    print("===== 智谱开放平台（bigmodel.cn）=====")
+    print(f"接口   : GET {base}/api/monitor/usage/quota/limit")
+    print(f"凭证   : ZHIPU_API_KEY = {mask_key(api_key)}")
+    print(format_zhipu(query_zhipu(api_key, base)))
+    return None
+
+
+# ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
 
@@ -382,7 +465,7 @@ def main(argv):
     args = [a for a in argv if not a.startswith("-")]
     json_out = "--json" in argv
     target = args[0] if args else "all"
-    if target not in ("all", "deepseek", "volc"):
+    if target not in ("all", "deepseek", "volc", "zhipu", "zhipuai"):
         print(__doc__)
         sys.exit(2)
 
@@ -406,6 +489,15 @@ def main(argv):
                 results["volc"] = r
         except Exception as e:  # noqa: BLE001
             print(f"[火山引擎] 查询失败: {e}", file=sys.stderr)
+            exit_code = 1
+
+    if target in ("all", "zhipu", "zhipuai"):
+        try:
+            r = run_zhipu(json_out)
+            if r is not None:
+                results["zhipu"] = r
+        except Exception as e:  # noqa: BLE001
+            print(f"[智谱] 查询失败: {e}", file=sys.stderr)
             exit_code = 1
 
     if json_out:

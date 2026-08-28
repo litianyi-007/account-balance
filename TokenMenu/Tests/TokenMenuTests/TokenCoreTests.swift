@@ -147,6 +147,53 @@ final class TokenCoreTests: XCTestCase {
         XCTAssertNil(store.totalCNY) // DeepSeek 无 CNY，不参与 CNY 合计
     }
 
+    // MARK: - 智谱配额
+
+    private let zhipuJSON = """
+    {"success": true, "data": {"level": "GLM Coding Plan Plus", "limits": [
+      {"type": "TOKENS_LIMIT", "unit": 3, "percentage": 12.5, "nextResetTime": "2026-08-20T10:00:00+08:00"},
+      {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 40.0, "nextResetTime": "2026-08-25T10:00:00+08:00"},
+      {"type": "TIME_LIMIT", "percentage": 3.0, "usageDetails": [
+        {"modelCode": "glm-4.6", "usage": 0.5}, {"modelCode": "glm-4.7", "usage": 2.5}
+      ]}
+    ]}}
+    """
+
+    func testZhipuQuotaDecoding() throws {
+        let q = try JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
+        XCTAssertEqual(q.success, true)
+        XCTAssertEqual(q.data?.level, "GLM Coding Plan Plus")
+        XCTAssertEqual(q.data?.limits?.count, 3)
+        XCTAssertEqual(ZhipuQuotaHelper.tokensWindowPercentage(q), 12.5)
+        XCTAssertEqual(ZhipuQuotaHelper.weeklyPercentage(q), 40.0)
+        let time = ZhipuQuotaHelper.timeLimit(q)
+        XCTAssertEqual(time?.percentage, 3.0)
+        XCTAssertEqual(time?.usage.first?.modelCode, "glm-4.6")
+        XCTAssertEqual(ZhipuQuotaHelper.percent(12.5), "12.5%")
+    }
+
+    func testZhipuQuotaDecodingWithoutLimitFields() throws {
+        let json = #"{"success": true, "data": {"level": "Free", "limits": []}}"#
+        let q = try JSONDecoder().decode(ZhipuQuota.self, from: Data(json.utf8))
+        XCTAssertNil(ZhipuQuotaHelper.tokensWindowPercentage(q))
+        XCTAssertNil(ZhipuQuotaHelper.weeklyPercentage(q))
+        XCTAssertNil(ZhipuQuotaHelper.timeLimit(q))
+    }
+
+    @MainActor
+    func testZhipuStatusText() {
+        let store = BalanceStore()
+        XCTAssertEqual(store.zhipuStatusText, "未查询")
+        store.zhipu = .notConfigured
+        XCTAssertEqual(store.zhipuStatusText, "未配置")
+        store.zhipu = .failed("boom")
+        XCTAssertEqual(store.zhipuStatusText, "查询失败")
+        let q = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
+        store.zhipu = .loaded(q)
+        XCTAssertEqual(store.zhipuStatusText, "5h 已用 12.5%")
+        XCTAssertEqual(store.zhipuPercentage, 12.5)
+    }
+
     @MainActor
     func testStatusTexts() {
         let store = BalanceStore()

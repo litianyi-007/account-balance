@@ -9,6 +9,7 @@ public extension Notification.Name {
 public enum Provider: String, CaseIterable, Identifiable, Sendable {
     case deepseek
     case volc
+    case zhipu
 
     public var id: String { rawValue }
 
@@ -16,6 +17,7 @@ public enum Provider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .deepseek: return "DeepSeek"
         case .volc: return "火山引擎"
+        case .zhipu: return "智谱"
         }
     }
 
@@ -23,6 +25,7 @@ public enum Provider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .deepseek: return KeychainStore.Account.deepseekAPIKey
         case .volc: return KeychainStore.Account.volcAccessKey
+        case .zhipu: return KeychainStore.Account.zhipuAPIKey
         }
     }
 }
@@ -41,6 +44,7 @@ public enum BalanceFilter: String, CaseIterable, Identifiable, Sendable {
     case all
     case deepseek
     case volc
+    case zhipu
 
     public var id: String { rawValue }
 
@@ -49,6 +53,7 @@ public enum BalanceFilter: String, CaseIterable, Identifiable, Sendable {
         case .all: return "全部"
         case .deepseek: return "DeepSeek"
         case .volc: return "火山引擎"
+        case .zhipu: return "智谱"
         }
     }
 }
@@ -60,6 +65,7 @@ public final class BalanceStore: ObservableObject {
 
     @Published public var deepseek: AsyncState<DeepSeekBalance> = .idle
     @Published public var volc: AsyncState<VolcResult> = .idle
+    @Published public var zhipu: AsyncState<ZhipuQuota> = .idle
     @Published public var filter: BalanceFilter = .all
     @Published public var lastUpdated: Date?
 
@@ -68,6 +74,7 @@ public final class BalanceStore: ObservableObject {
     /// 缓存在 refresh 时填充，body 只读这里。
     @Published public private(set) var deepseekCred = CredInfo(configured: false, masked: "(未设置)", source: "")
     @Published public private(set) var volcCred = CredInfo(configured: false, masked: "(未设置)", source: "")
+    @Published public private(set) var zhipuCred = CredInfo(configured: false, masked: "(未设置)", source: "")
 
     public struct CredInfo: Sendable, Equatable {
         public let configured: Bool
@@ -84,7 +91,7 @@ public final class BalanceStore: ObservableObject {
     }
 
     public var anyConfigured: Bool {
-        deepseekCred.configured || volcCred.configured
+        deepseekCred.configured || volcCred.configured || zhipuCred.configured
     }
 
     /// 两侧原始状态摘要（面板底部诊断行用）。
@@ -98,7 +105,7 @@ public final class BalanceStore: ObservableObject {
             case .failed(let m): return "失败:\(m)"
             }
         }
-        return "DeepSeek: \(brief(deepseek)) · 火山: \(brief(volc))"
+        return "DeepSeek: \(brief(deepseek)) · 火山: \(brief(volc)) · 智谱: \(brief(zhipu))"
     }
 
     // MARK: - 「全部」视图汇总
@@ -147,6 +154,27 @@ public final class BalanceStore: ObservableObject {
         }
     }
 
+    /// 智谱配额状态摘要（「全部」视图与概览行用）。
+    public var zhipuStatusText: String {
+        switch zhipu {
+        case .idle: return "未查询"
+        case .loading: return "查询中…"
+        case .notConfigured: return "未配置"
+        case .failed: return "查询失败"
+        case .loaded(let q):
+            if let pct = ZhipuQuotaHelper.tokensWindowPercentage(q) {
+                return "5h 已用 \(ZhipuQuotaHelper.percent(pct))"
+            }
+            return q.data?.level.map { "档位 \($0)" } ?? "可用"
+        }
+    }
+
+    /// 智谱 5h Token 窗口已用百分比（用于状态点着色）。
+    public var zhipuPercentage: Double? {
+        guard case .loaded(let q) = zhipu else { return nil }
+        return ZhipuQuotaHelper.tokensWindowPercentage(q)
+    }
+
     // MARK: - 凭证
 
     private func env(_ names: [String]) -> String? {
@@ -171,6 +199,7 @@ public final class BalanceStore: ObservableObject {
         switch provider {
         case .deepseek: return deepseekCred
         case .volc: return volcCred
+        case .zhipu: return zhipuCred
         }
     }
 
@@ -312,7 +341,74 @@ public final class BalanceStore: ObservableObject {
                     DebugLog.log("volc: failed \(error.localizedDescription)")
                 }
             }
+        case .zhipu:
+            let hasStaleData = { if case .loaded = zhipu { return true } else { return false } }()
+            if !hasStaleData { zhipu = .loading }
+            let envKey = env(["ZHIPU_API_KEY", "BIGMODEL_API_KEY"])
+            let keychainKey = await keychainAsync(KeychainStore.Account.zhipuAPIKey)
+            let key = envKey ?? keychainKey
+            zhipuCred = CredInfo(configured: key != nil,
+                                 masked: key.map(maskKey) ?? maskKey(""),
+                                 source: envKey != nil ? "环境变量" : "钥匙串")
+            guard let key else {
+                DebugLog.log("zhipu: no credential -> notConfigured")
+                zhipu = .notConfigured
+                lastUpdated = Date()
+                return
+            }
+            DebugLog.log("zhipu: querying (key len=\(key.count), stale=\(hasStaleData))")
+            do {
+                let q = try await ZhipuClient().fetchQuota(apiKey: key)
+                zhipu = .loaded(q)
+                DebugLog.log("zhipu: loaded level=\(q.data?.level ?? "nil")")
+            } catch {
+                if hasStaleData {
+                    DebugLog.log("zhipu: refresh failed, keeping stale data: \(error.localizedDescription)")
+                    lastRefreshFailedMessage = "刷新失败，当前显示上次数据"
+                } else {
+                    zhipu = .failed(error.localizedDescription)
+                    DebugLog.log("zhipu: failed \(error.localizedDescription)")
+                }
+            }
         }
         lastUpdated = Date()
+    }
+}
+
+// MARK: - 智谱配额展示辅助（百分比/窗口提取逻辑，供 UI 与测试复用）
+
+public enum ZhipuQuotaHelper {
+
+    /// "12.5%" 格式（保留 1 位小数）。
+    public static func percent(_ value: Double) -> String {
+        String(format: "%.1f%%", value)
+    }
+
+    /// 5h Token 窗口（TOKENS_LIMIT unit=3）已用百分比；有则优先返回。
+    public static func tokensWindowPercentage(_ quota: ZhipuQuota) -> Double? {
+        firstLimit(quota, type: "TOKENS_LIMIT", unit: 3)?.percentage
+            ?? firstLimit(quota, type: "TOKENS_LIMIT", unit: nil)?.percentage
+    }
+
+    /// 周配额（TOKENS_LIMIT unit=6）已用百分比。
+    public static func weeklyPercentage(_ quota: ZhipuQuota) -> Double? {
+        firstLimit(quota, type: "TOKENS_LIMIT", unit: 6)?.percentage
+    }
+
+    /// 时间额度（TIME_LIMIT）及其按模型 usage 明细。
+    public static func timeLimit(_ quota: ZhipuQuota) -> (percentage: Double?, usage: [ZhipuUsageDetail])? {
+        if let limit = firstLimit(quota, type: "TIME_LIMIT", unit: nil) {
+            return (limit.percentage, limit.usageDetails ?? [])
+        }
+        return nil
+    }
+
+    public static func firstLimit(_ quota: ZhipuQuota, type: String, unit: Int?) -> ZhipuLimit? {
+        for limit in quota.data?.limits ?? [] {
+            if limit.type == type && (unit == nil || limit.unit == unit) {
+                return limit
+            }
+        }
+        return nil
     }
 }

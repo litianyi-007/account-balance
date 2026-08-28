@@ -37,6 +37,7 @@ final class TightenACLTests: XCTestCase {
             KeychainStore.Account.deepseekAPIKey,
             KeychainStore.Account.volcAccessKey,
             KeychainStore.Account.volcSecretKey,
+            KeychainStore.Account.zhipuAPIKey,
         ]
         for account in accounts {
             let query: [String: Any] = [

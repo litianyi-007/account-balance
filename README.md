@@ -10,11 +10,11 @@
   <sub><i>标识来源 / Sources: DeepSeek Harness 官方仓库 deepseek-ai/deepseek-harness · ClawHive 官方应用图标（clawhive-app resources/tray/tray-icon.png）</i></sub>
 </p>
 
-> 一个同时查询 **DeepSeek 开放平台** 与 **火山引擎（Volcengine）** 账户余额的
+> 一个同时查询 **DeepSeek 开放平台**、**火山引擎（Volcengine）** 与 **智谱（bigmodel.cn）** 账户余额/配额的
 > 轻量工具：纯 Python 标准库 CLI + 原生 macOS 菜单栏应用（SwiftUI）。
 >
-> A lightweight tool that checks **DeepSeek** and **Volcengine** account balances at a
-> glance: a zero-dependency Python CLI + a native macOS menu bar app (SwiftUI).
+> A lightweight tool that checks **DeepSeek**, **Volcengine** and **Zhipu (bigmodel.cn)** balances/quotas
+> at a glance: a zero-dependency Python CLI + a native macOS menu bar app (SwiftUI).
 
 | English | 中文 |
 |---|---|
@@ -30,9 +30,10 @@
   - **All / 全部**: combined CNY total and per-provider overview rows (click a row to focus it);
   - **DeepSeek**: available balance (total, CNY first), granted / topped-up breakdown, per-currency details;
   - **Volcengine**: available balance + **credit limit**, cash / frozen / arrears breakdown, account ID and all fields returned by the API;
+  - **Zhipu (智谱)**: GLM Coding Plan **quota** — plan tier, 5h token window usage %, weekly quota, time limit with per-model breakdown (Zhipu exposes no public cash-balance API; see README note).
   - **stale-while-revalidate**: every panel open shows the last-known data instantly, then
     re-queries in the background; a failed refresh keeps the last data with a hint (never blanks).
-- **CLI (`check_balance.py`)** — `all` / `deepseek` / `volc`, `--json` output, masks every key in output.
+- **CLI (`check_balance.py`)** — `all` / `deepseek` / `volc` / `zhipu`, `--json` output, masks every key in output.
 - **Security first** — credentials are read from environment variables or the macOS Keychain only;
   every printed key is masked; `.env` is gitignored.
 - **Zero third-party dependencies** — Python standard library; Swift package with no external packages.
@@ -41,9 +42,9 @@
 
 ## 📸 Screenshots / 截图
 
-| All view / 全部视图 | DeepSeek tab | Volcengine tab | Settings / 设置 |
-|---|---|---|---|
-| ![All](docs/screenshots/screenshot-all.png) | ![DeepSeek](docs/screenshots/screenshot-deepseek.png) | ![Volc](docs/screenshots/screenshot-volc.png) | ![Settings](docs/screenshots/screenshot-settings.png) |
+| All view / 全部视图 | DeepSeek tab | Volcengine tab | Zhipu tab | Settings / 设置 |
+|---|---|---|---|---|
+| ![All](docs/screenshots/screenshot-all.png) | ![DeepSeek](docs/screenshots/screenshot-deepseek.png) | ![Volc](docs/screenshots/screenshot-volc.png) | ![Zhipu](docs/screenshots/screenshot-zhipu.png) | ![Settings](docs/screenshots/screenshot-settings.png) |
 
 *(Sample data shown. / 截图使用示例数据。)*
 
@@ -59,8 +60,9 @@ export DEEPSEEK_API_KEY=sk-xxxx
 export VOLC_ACCESS_KEY=AKLTxxxx
 export VOLC_SECRET_KEY=xxxx
 
-python3 check_balance.py all          # DeepSeek + Volcengine
+python3 check_balance.py all          # DeepSeek + Volcengine + Zhipu
 python3 check_balance.py deepseek     # one side only
+python3 check_balance.py zhipu        # Zhipu GLM Coding Plan quota only
 python3 check_balance.py all --json   # machine-readable output
 ```
 
@@ -96,6 +98,19 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 | `AvailableBalance` | Available balance |
 | `CashBalance` / `FreezeAmount` / `ArrearsBalance` / `CreditLimit` | Cash / frozen / arrears / **credit limit** |
 
+### Zhipu (bigmodel.cn) — `GET {base}/api/monitor/usage/quota/limit`
+
+| Field | Meaning |
+|---|---|
+| `data.level` | GLM Coding Plan tier |
+| `limits[].type` / `unit` | `TOKENS_LIMIT` unit=3 → 5h token window; unit=6 → weekly quota; `TIME_LIMIT` → time quota |
+| `limits[].percentage` / `nextResetTime` | Usage % and reset time |
+| `usageDetails[]` | Per-model usage breakdown (TIME_LIMIT) |
+
+> **Note**: Zhipu exposes **no public cash-balance API** — official consumption details are
+> web-only (`open.bigmodel.cn/finance/overview`). This tool queries the official quota
+> endpoint (used long-term by community tools); auth is `Bearer <ZHIPU_API_KEY>`.
+
 > These are account balances/limits, not model RPM/TPM quotas or resource-package remaining.
 
 ## 🔒 Security / 安全说明
@@ -126,6 +141,18 @@ swift test          # signature vectors, decoding, summary math, diagnostics
 - Semantic-ish tags: `v1.0.0` … Tagging pushes trigger the release build (see
   `.github/workflows/release.yml`) which packages `Token.app` as a downloadable artifact.
 - Changelog is maintained in this README (see below).
+
+## 📄 Changelog / 更新记录
+
+### v1.1.0 (2026-08-28)
+- Added: **Zhipu (bigmodel.cn)** support — CLI `zhipu` target and a fourth panel tab;
+  shows GLM Coding Plan quota (plan tier, 5h token window usage %, weekly quota,
+  TIME_LIMIT with per-model breakdown) via the official
+  `GET {base}/api/monitor/usage/quota/limit` endpoint (Bearer API key).
+- Note: Zhipu exposes no public cash-balance API; official consumption details are
+  web-only. The quota endpoint is battle-tested by community tooling.
+- Settings: Zhipu API Key field with one-click test connection; key stored in the
+  Keychain with app-only ACL.
 
 ## 📄 Changelog / 更新记录
 

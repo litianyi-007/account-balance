@@ -40,6 +40,23 @@ enum ScreenshotRenderer {
         store.filter = .volc
         try renderView(BalancePanel(store: store), to: dir + "/screenshot-volc.png", size: panelSize)
 
+        // 智谱示例配额数据（GLM Coding Plan）
+        let zhipuJSON = """
+        {"success": true, "data": {"level": "GLM Coding Plan Plus", "limits": [
+          {"type": "TOKENS_LIMIT", "unit": 3, "percentage": 12.5, "nextResetTime": "2026-08-20T10:00:00+08:00"},
+          {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 40.0, "nextResetTime": "2026-08-25T10:00:00+08:00"},
+          {"type": "TIME_LIMIT", "percentage": 3.0, "usageDetails": [
+            {"modelCode": "glm-4.6", "usage": 0.5}, {"modelCode": "glm-4.7", "usage": 2.5}
+          ]}
+        ]}}
+        """
+        store.zhipu = .loaded(try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8)))
+        store.filter = .zhipu
+        try renderView(BalancePanel(store: store), to: dir + "/screenshot-zhipu.png", size: panelSize)
+
+        store.filter = .all
+        try renderView(BalancePanel(store: store), to: dir + "/screenshot-all.png", size: panelSize)
+
         try renderView(SettingsView(), to: dir + "/screenshot-settings.png",
                        size: NSSize(width: 560, height: 460))
 
