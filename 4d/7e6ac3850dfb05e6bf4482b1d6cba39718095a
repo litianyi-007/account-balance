@@ -1,0 +1,34 @@
+README.md
+  h_f7edc9edffde80 101,103-113,130-132,167-177
+TokenMenu/README.md
+  h_f7edc9edffde80 33-35
+TokenMenu/Sources/TokenCore/BalanceStore.swift
+  h_f7edc9edffde80 165-169,174,181,185-186,374-376,394-398,401-404,408-415
+TokenMenu/Sources/TokenCore/Models.swift
+  h_f7edc9edffde80 126-193
+TokenMenu/Sources/TokenCore/ZhipuClient.swift
+  h_f7edc9edffde80 62-95,129-132,134
+TokenMenu/Sources/TokenMenu/BalancePanel.swift
+  h_f7edc9edffde80 310,316,319-322,642-645,662,664,666,670-677,679-690,699,707,722-756
+TokenMenu/Sources/TokenMenu/ScreenshotRenderer.swift
+  h_f7edc9edffde80 58-64,67-68
+TokenMenu/Sources/TokenMenu/main.swift
+  h_f7edc9edffde80 57-90
+TokenMenu/Tests/TokenMenuTests/TokenCoreTests.swift
+  h_f7edc9edffde80 171-189,233,236-241
+check_balance.py
+  h_f7edc9edffde80 357-378,429-446,501-506,514,517,519-523
+tests/test_zhipu_cli.py
+  h_f7edc9edffde80 10-17,103-104,146-147,153,159-160,167-191,194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "4d7e6ac3850dfb05e6bf4482b1d6cba39718095a",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}
