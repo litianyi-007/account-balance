@@ -348,6 +348,31 @@ def format_volcengine(result):
 #            {type:"TIME_LIMIT", percentage, nextResetTime, usageDetails:[{modelCode, usage}]}]}}
 
 ZHIPU_DEFAULT_BASE = "https://open.bigmodel.cn"   # 国际站: https://api.z.ai
+ZHIPU_BIZ_BASE = "https://bigmodel.cn"
+
+# 智谱没有公开的"现金余额" API；tokenAccounts 返回 Token 资源包余额
+# （普通 API Key 账号适用）。查询顺序：余额（主）→ Coding Plan 配额（附加，可失败）。
+
+
+def query_zhipu_balance(api_key, biz_base=ZHIPU_BIZ_BASE):
+    url = biz_base.rstrip("/") + "/api/biz/tokenAccounts/list/my?pageNum=1&pageSize=50"
+    status, data, raw = http_request(
+        url,
+        method="GET",
+        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+    )
+    if status in (401, 403):
+        raise RuntimeError(f"智谱接口鉴权失败（HTTP {status}）: 请检查 ZHIPU_API_KEY 是否有效")
+    if status != 200:
+        msg = (data or {}).get("msg") if isinstance(data, dict) else None
+        raise RuntimeError(f"智谱接口返回 HTTP {status}: {msg or raw.strip()[:200]}")
+    if not isinstance(data, dict) or data.get("code") not in (200, "200"):
+        msg = (data or {}).get("msg") if isinstance(data, dict) else None
+        raise RuntimeError(f"智谱接口返回失败: {msg or raw.strip()[:200]}")
+    rows = data.get("rows") or []
+    if not rows:
+        raise RuntimeError("响应中未找到资源包数据（rows 为空）")
+    return rows
 
 
 def query_zhipu(api_key, base_url=ZHIPU_DEFAULT_BASE):
@@ -370,14 +395,43 @@ def query_zhipu(api_key, base_url=ZHIPU_DEFAULT_BASE):
     return data
 
 
-def format_zhipu(data):
+def _fmt_token_amount(value):
+    value = float(value or 0)
+    if value >= 100_000_000:
+        return f"{value / 100_000_000:.2f}亿"
+    if value >= 10_000:
+        return f"{value / 10_000:.2f}万"
+    return f"{value:.0f}"
+
+
+def format_zhipu_balance(rows):
+    effective = [r for r in rows if r.get("status") == "EFFECTIVE"] or rows
+    total = sum(float(r.get("tokenBalance") or 0) for r in effective)
+    lines = [f"Token 余额 \u2500\u2500\u2500 合计 {_fmt_token_amount(total)}（{len(effective)} 个有效资源包）"]
+    for r in effective:
+        name = r.get("resourcePackageName") or "未命名资源包"
+        balance = r.get("tokenBalance") or 0
+        mag = r.get("tokensMagnitude")
+        model = r.get("suitableModel") or ""
+        status = r.get("status") or "?"
+        line = f"  {name:<20} {_fmt_token_amount(balance)}"
+        if mag:
+            line += f" ×{_fmt_token_amount(mag)}"
+        if model:
+            line += f" (适用 {model})"
+        line += f" [{status}]"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def format_zhipu_quota(data):
     d = data.get("data") or {}
     lines = []
     level = d.get("level")
-    lines.append(f"套餐档位 : {level if level else '(未知)'}")
+    lines.append(f"Coding Plan 档位: {level if level else '(未知)'}")
     limits = d.get("limits") or []
     if not limits:
-        lines.append("配额明细 : (接口未返回 limits)")
+        lines.append("配额明细 : (接口未返回 limits / 非 Coding Plan 账号)")
     for lim in limits:
         kind = lim.get("type")
         pct = lim.get("percentage")
@@ -404,13 +458,27 @@ def run_zhipu(json_out):
         raise RuntimeError("未找到 ZHIPU_API_KEY（环境变量或 .env）。"
                            "可在 https://open.bigmodel.cn/userkey/apikey 创建 API Key。")
     base = os.environ.get("ZHIPU_BASE_URL", ZHIPU_DEFAULT_BASE).rstrip("/")
+    rows = query_zhipu_balance(api_key)
+    quota = None
+    try:
+        quota = query_zhipu(api_key, base)
+    except RuntimeError as e:
+        quota_err = str(e)
     if json_out:
         return {"provider": "zhipu", "api_key_masked": mask_key(api_key),
-                "data": query_zhipu(api_key, base)}
+                "data": {"tokenAccounts": rows, "quota": quota,
+                         "quota_error": locals().get("quota_err")}}
     print("===== 智谱开放平台（bigmodel.cn）=====")
-    print(f"接口   : GET {base}/api/monitor/usage/quota/limit")
+    print(f"余额接口 : GET {ZHIPU_BIZ_BASE}/api/biz/tokenAccounts/list/my")
     print(f"凭证   : ZHIPU_API_KEY = {mask_key(api_key)}")
-    print(format_zhipu(query_zhipu(api_key, base)))
+    print(format_zhipu_balance(rows))
+    if quota:
+        print()
+        print(f"配额接口 : GET {base}/api/monitor/usage/quota/limit")
+        print(format_zhipu_quota(quota))
+    elif locals().get("quota_err"):
+        print()
+        print(f"配额提示 : {quota_err}（不影响余额查询）")
     return None
 
 

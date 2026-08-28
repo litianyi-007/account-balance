@@ -98,7 +98,17 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 | `AvailableBalance` | Available balance |
 | `CashBalance` / `FreezeAmount` / `ArrearsBalance` / `CreditLimit` | Cash / frozen / arrears / **credit limit** |
 
-### Zhipu (bigmodel.cn) — `GET {base}/api/monitor/usage/quota/limit`
+### Zhipu (bigmodel.cn) — Token balance & Coding Plan quota
+
+**Balance (Token resource packages)** — `GET https://bigmodel.cn/api/biz/tokenAccounts/list/my`
+
+| Field | Meaning |
+|---|---|
+| `rows[].tokenBalance` / `tokensMagnitude` | Remaining tokens in the resource package |
+| `rows[].status` | `EFFECTIVE` / `EXPIRED` ... (effective packages shown first) |
+| `rows[].resourcePackageName` / `suitableModel` | Package name & applicable models |
+
+**Coding Plan quota** — `GET {base}/api/monitor/usage/quota/limit` (optional)`
 
 | Field | Meaning |
 |---|---|
@@ -107,9 +117,11 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 | `limits[].percentage` / `nextResetTime` | Usage % and reset time |
 | `usageDetails[]` | Per-model usage breakdown (TIME_LIMIT) |
 
-> **Note**: Zhipu exposes **no public cash-balance API** — official consumption details are
-> web-only (`open.bigmodel.cn/finance/overview`). This tool queries the official quota
-> endpoint (used long-term by community tools); auth is `Bearer <ZHIPU_API_KEY>`.
+> **Note**: Zhipu exposes no public cash-account API; the tokenAccounts endpoint returns
+> Token resource-package balances (closest official "balance"), battle-tested by
+> community tooling ([cc-zhipu-hud](https://github.com/beiyuii/cc-zhipu-hud)). The Coding
+> Plan quota endpoint is queried additionally and silently skipped when not a plan
+> subscriber. Auth is `Bearer <ZHIPU_API_KEY>` in both cases.
 
 > These are account balances/limits, not model RPM/TPM quotas or resource-package remaining.
 
@@ -141,6 +153,20 @@ swift test          # signature vectors, decoding, summary math, diagnostics
 - Semantic-ish tags: `v1.0.0` … Tagging pushes trigger the release build (see
   `.github/workflows/release.yml`) which packages `Token.app` as a downloadable artifact.
 - Changelog is maintained in this README (see below).
+
+## 📄 Changelog / 更新记录
+
+### v1.1.1 (2026-08-28)
+- Fixed: Zhipu "接口返回失败" — the quota endpoint (`{code,msg,data}` envelope, not
+  `success`) is only meaningful for GLM Coding Plan subscribers; non-subscribers got
+  an error card.
+- Added: Zhipu **Token balance** via the official tokenAccounts endpoint
+  (`bigmodel.cn/api/biz/tokenAccounts/list/my`) — works with any API key; shows
+  resource-package rows (balance, status, applicable models) with effective packages
+  first. Quota is now an optional add-on, silently skipped when absent.
+- Fixed: `refreshAll` was not querying the zhipu provider at all (only
+  deepseek/volc); now all three providers refresh.
+- Verified live: `zhipu: loaded accounts=1 total=5000000.0 quota=none`.
 
 ## 📄 Changelog / 更新记录
 

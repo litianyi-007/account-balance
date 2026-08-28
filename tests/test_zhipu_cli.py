@@ -7,6 +7,17 @@ from unittest import mock
 
 import check_balance as cb
 
+BALANCE_JSON = {
+    "code": 200,
+    "msg": "成功",
+    "rows": [
+        {"tokenBalance": 125000000, "tokensMagnitude": 1, "status": "EFFECTIVE",
+         "resourcePackageName": "GLM-4.6 资源包", "suitableModel": "glm-4.6"},
+        {"tokenBalance": 5000, "tokensMagnitude": 1, "status": "EXPIRED",
+         "resourcePackageName": "旧包", "suitableModel": "glm-4.5"},
+    ],
+}
+
 QUOTA_JSON = {
     "success": True,
     "data": {
@@ -62,8 +73,8 @@ class ZhipuCliTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 cb.query_zhipu("k")
 
-    def test_format_zhipu(self):
-        out = cb.format_zhipu(QUOTA_JSON)
+    def test_format_zhipu_quota(self):
+        out = cb.format_zhipu_quota(QUOTA_JSON)
         self.assertIn("GLM Coding Plan Plus", out)
         self.assertIn("5h Token : 已用 12.5%", out)
         self.assertIn("周配额   : 已用 40.0%", out)
@@ -80,22 +91,67 @@ class ZhipuCliTests(unittest.TestCase):
         self.assertIn("ZHIPU_API_KEY", str(cm.exception))
 
     def test_run_zhipu_masks_key(self, capsys=None):
-        with mock.patch.object(cb, "get_secret", return_value="sk-abcdefgh12345678"):
-            with mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON):
-                out = cb.run_zhipu(json_out=False)
+        with mock.patch.object(cb, "get_secret", return_value="sk-abcdefgh12345678"), \
+             mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
+             mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON):
+            out = cb.run_zhipu(json_out=False)
         self.assertIsNone(out)
 
+    def test_query_zhipu_balance(self):
+        captured = {}
+
+        def fake_request(url, method="GET", body=None, headers=None, timeout=None):
+            captured["url"] = url
+            captured["headers"] = headers
+            return 200, BALANCE_JSON, "ok"
+
+        with mock.patch.object(cb, "http_request", side_effect=fake_request):
+            rows = cb.query_zhipu_balance("sk-test123456")
+        self.assertEqual(captured["url"],
+                         "https://bigmodel.cn/api/biz/tokenAccounts/list/my?pageNum=1&pageSize=50")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer sk-test123456")
+        self.assertEqual(len(rows), 2)
+
+    def test_query_zhipu_balance_error_code(self):
+        with mock.patch.object(cb, "http_request",
+                               return_value=(200, {"code": 401, "msg": "bad key"}, "x")):
+            with self.assertRaises(RuntimeError) as cm:
+                cb.query_zhipu_balance("k")
+        self.assertIn("bad key", str(cm.exception))
+
+    def test_query_zhipu_balance_empty_rows(self):
+        with mock.patch.object(cb, "http_request",
+                               return_value=(200, {"code": 200, "rows": []}, "x")):
+            with self.assertRaises(RuntimeError):
+                cb.query_zhipu_balance("k")
+
+    def test_format_zhipu_balance(self):
+        out = cb.format_zhipu_balance(BALANCE_JSON["rows"])
+        self.assertIn("1.25亿", out)  # 12,500,000,000 亿单位? 125000000 = 1.25亿
+        self.assertIn("GLM-4.6 资源包", out)
+        self.assertIn("EFFECTIVE", out)
+
     def test_run_zhipu_json(self):
-        with mock.patch.object(cb, "get_secret", return_value="sk-abcdefgh12345678"):
-            with mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON):
-                r = cb.run_zhipu(json_out=True)
+        with mock.patch.object(cb, "get_secret", return_value="sk-abcdefgh12345678"), \
+             mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
+             mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON):
+            r = cb.run_zhipu(json_out=True)
         self.assertEqual(r["provider"], "zhipu")
         self.assertEqual(r["api_key_masked"], cb.mask_key("sk-abcdefgh12345678"))
-        self.assertEqual(r["data"]["data"]["level"], "GLM Coding Plan Plus")
+        self.assertEqual(len(r["data"]["tokenAccounts"]), 2)
+        self.assertEqual(r["data"]["quota"]["data"]["level"], "GLM Coding Plan Plus")
+
+    def test_run_zhipu_quota_failure_tolerated(self):
+        with mock.patch.object(cb, "get_secret", return_value="sk-x"), \
+             mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
+             mock.patch.object(cb, "query_zhipu", side_effect=RuntimeError("quota down")):
+            r = cb.run_zhipu(json_out=True)
+        self.assertEqual(r["provider"], "zhipu")
+        self.assertIn("quota down", r["data"]["quota_error"])
 
     def test_zhipu_in_all_targets(self):
         with mock.patch.object(cb, "get_secret", side_effect=lambda *names: "x" if names[0] == "ZHIPU_API_KEY" else None), \
-             mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON), \
+             mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
              mock.patch.object(cb, "query_volcengine", side_effect=RuntimeError("no volc")), \
              mock.patch.object(cb, "query_deepseek", side_effect=RuntimeError("no ds")):
             code = cb.main(["all", "--json"])

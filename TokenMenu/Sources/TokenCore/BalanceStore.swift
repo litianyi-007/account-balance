@@ -65,7 +65,7 @@ public final class BalanceStore: ObservableObject {
 
     @Published public var deepseek: AsyncState<DeepSeekBalance> = .idle
     @Published public var volc: AsyncState<VolcResult> = .idle
-    @Published public var zhipu: AsyncState<ZhipuQuota> = .idle
+    @Published public var zhipu: AsyncState<ZhipuBalanceData> = .idle
     @Published public var filter: BalanceFilter = .all
     @Published public var lastUpdated: Date?
 
@@ -161,18 +161,25 @@ public final class BalanceStore: ObservableObject {
         case .loading: return "查询中…"
         case .notConfigured: return "未配置"
         case .failed: return "查询失败"
-        case .loaded(let q):
-            if let pct = ZhipuQuotaHelper.tokensWindowPercentage(q) {
+        case .loaded(let d):
+            let balance = d.accounts.totalTokenBalance
+            if balance > 0 {
+                return "Token 余额 \(formatTokenAmount(balance))"
+            }
+            if let quota = d.quota, let pct = ZhipuQuotaHelper.tokensWindowPercentage(quota) {
                 return "5h 已用 \(ZhipuQuotaHelper.percent(pct))"
             }
-            return q.data?.level.map { "档位 \($0)" } ?? "可用"
+            return d.accounts.effectiveRows.first?.resourcePackageName ?? "可用"
         }
     }
 
-    /// 智谱 5h Token 窗口已用百分比（用于状态点着色）。
+    /// 智谱状态点着色：有余额绿；配额 70/90 阈值黄/红。
     public var zhipuPercentage: Double? {
-        guard case .loaded(let q) = zhipu else { return nil }
-        return ZhipuQuotaHelper.tokensWindowPercentage(q)
+        guard case .loaded(let d) = zhipu else { return nil }
+        if let quota = d.quota {
+            return ZhipuQuotaHelper.tokensWindowPercentage(quota)
+        }
+        return d.accounts.totalTokenBalance > 0 ? 0 : nil
     }
 
     // MARK: - 凭证
@@ -255,6 +262,7 @@ public final class BalanceStore: ObservableObject {
         defer { isBackgroundRefreshing = false }
         await refresh(.deepseek)
         await refresh(.volc)
+        await refresh(.zhipu)
         DebugLog.log("refreshAll done")
     }
 
@@ -358,9 +366,10 @@ public final class BalanceStore: ObservableObject {
             }
             DebugLog.log("zhipu: querying (key len=\(key.count), stale=\(hasStaleData))")
             do {
-                let q = try await ZhipuClient().fetchQuota(apiKey: key)
-                zhipu = .loaded(q)
-                DebugLog.log("zhipu: loaded level=\(q.data?.level ?? "nil")")
+                let result = try await ZhipuClient().fetchAll(apiKey: key)
+                zhipu = .loaded(ZhipuBalanceData(accounts: result.accounts, quota: result.quota))
+                DebugLog.log("zhipu: loaded accounts=\(result.accounts.effectiveRows.count) " +
+                             "total=\(result.accounts.totalTokenBalance) quota=\(result.quota == nil ? "none" : (result.quota?.isOk == true ? "ok" : "no-data"))")
             } catch {
                 if hasStaleData {
                     DebugLog.log("zhipu: refresh failed, keeping stale data: \(error.localizedDescription)")
@@ -373,6 +382,30 @@ public final class BalanceStore: ObservableObject {
         }
         lastUpdated = Date()
     }
+}
+
+// MARK: - 智谱组合数据（Token 余额 + 可选 Coding Plan 配额）
+
+public struct ZhipuBalanceData: Equatable, Sendable {
+    public let accounts: ZhipuTokenAccounts
+    public let quota: ZhipuQuota?
+
+    public init(accounts: ZhipuTokenAccounts, quota: ZhipuQuota?) {
+        self.accounts = accounts
+        self.quota = quota
+    }
+}
+
+/// Token 余额展示格式：数值较大时按万/亿缩写（如 125000000 -> "1.25亿"）。
+public func formatTokenAmount(_ value: Double) -> String {
+    let absValue = abs(value)
+    if absValue >= 100_000_000 {
+        return String(format: "%.2f亿", value / 100_000_000)
+    }
+    if absValue >= 10_000 {
+        return String(format: "%.2f万", value / 10_000)
+    }
+    return String(format: "%.0f", value)
 }
 
 // MARK: - 智谱配额展示辅助（百分比/窗口提取逻辑，供 UI 与测试复用）

@@ -57,7 +57,13 @@ public struct VolcResult: Codable, Equatable, Sendable {
 
 public struct ZhipuQuota: Codable, Equatable, Sendable {
     public let success: Bool?
+    /// 响应结构兼容：{code, msg, data}（官方接口格式）
+    public let code: Int?
+    public let msg: String?
     public let data: ZhipuData?
+
+    /// 官方接口按 code==200 判定成功。
+    public var isOk: Bool { success == true || code == 200 }
 
     public struct ZhipuData: Codable, Equatable, Sendable {
         public let level: String?
@@ -76,4 +82,44 @@ public struct ZhipuLimit: Codable, Equatable, Sendable {
 public struct ZhipuUsageDetail: Codable, Equatable, Sendable {
     public let modelCode: String?
     public let usage: Double?
+}
+
+// MARK: - 智谱 Token 余额（tokenAccounts 资源包接口）
+// 接口: GET https://bigmodel.cn/api/biz/tokenAccounts/list/my?pageNum=1&pageSize=50
+// 鉴权: Authorization: Bearer <API_KEY>
+// 响应: {"code":200, "msg":"...", "rows":[
+//         {"tokenBalance":..., "tokensMagnitude":..., "status":"EFFECTIVE|EXPIRED|...",
+//          "resourcePackageName":"...", "suitableModel":"..."}]}
+// 说明: 智谱没有公开的"现金余额" API；tokenAccounts 返回 Token 资源包余额
+//       （优先有效资源包），是官方接口中最接近"余额"的数据。
+
+public struct ZhipuTokenAccounts: Codable, Equatable, Sendable {
+    public let code: Int?
+    public let msg: String?
+    public let rows: [ZhipuTokenAccount]?
+
+    /// 官方接口按 code==200 判定成功。
+    public var isOk: Bool { code == 200 }
+
+    /// 有效（EFFECTIVE）资源包；无有效包时回退到全部。
+    public var effectiveRows: [ZhipuTokenAccount] {
+        let rows = self.rows ?? []
+        let effective = rows.filter { $0.status == "EFFECTIVE" }
+        return effective.isEmpty ? rows : effective
+    }
+
+    /// 有效资源包 token 余额合计。
+    public var totalTokenBalance: Double {
+        effectiveRows.reduce(0) { $0 + ($1.tokenBalance ?? 0) }
+    }
+}
+
+public struct ZhipuTokenAccount: Codable, Equatable, Sendable, Identifiable {
+    public let tokenBalance: Double?
+    public let tokensMagnitude: Double?
+    public let status: String?
+    public let resourcePackageName: String?
+    public let suitableModel: String?
+
+    public var id: String { resourcePackageName ?? "pkg" }
 }

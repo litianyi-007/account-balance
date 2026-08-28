@@ -40,17 +40,24 @@ enum ScreenshotRenderer {
         store.filter = .volc
         try renderView(BalancePanel(store: store), to: dir + "/screenshot-volc.png", size: panelSize)
 
-        // 智谱示例配额数据（GLM Coding Plan）
-        let zhipuJSON = """
-        {"success": true, "data": {"level": "GLM Coding Plan Plus", "limits": [
+        // 智谱示例数据（Token 资源包余额 + GLM Coding Plan 配额）
+        let zhipuBalanceJSON = """
+        {"code": 200, "msg": "success", "rows": [
+          {"tokenBalance": 125000000, "tokensMagnitude": 1, "status": "EFFECTIVE",
+           "resourcePackageName": "GLM-4.6 资源包", "suitableModel": "glm-4.6"},
+          {"tokenBalance": 5000, "tokensMagnitude": 1, "status": "EFFECTIVE",
+           "resourcePackageName": "新用户体验包", "suitableModel": "glm-4.5"}
+        ]}
+        """
+        let zhipuQuotaJSON = """
+        {"code": 200, "msg": "success", "data": {"level": "GLM Coding Plan Plus", "limits": [
           {"type": "TOKENS_LIMIT", "unit": 3, "percentage": 12.5, "nextResetTime": "2026-08-20T10:00:00+08:00"},
-          {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 40.0, "nextResetTime": "2026-08-25T10:00:00+08:00"},
-          {"type": "TIME_LIMIT", "percentage": 3.0, "usageDetails": [
-            {"modelCode": "glm-4.6", "usage": 0.5}, {"modelCode": "glm-4.7", "usage": 2.5}
-          ]}
+          {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 40.0, "nextResetTime": "2026-08-25T10:00:00+08:00"}
         ]}}
         """
-        store.zhipu = .loaded(try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8)))
+        let zhipuAccounts = try! JSONDecoder().decode(ZhipuTokenAccounts.self, from: Data(zhipuBalanceJSON.utf8))
+        let zhipuQuota = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuQuotaJSON.utf8))
+        store.zhipu = .loaded(ZhipuBalanceData(accounts: zhipuAccounts, quota: zhipuQuota))
         store.filter = .zhipu
         try renderView(BalancePanel(store: store), to: dir + "/screenshot-zhipu.png", size: panelSize)
 

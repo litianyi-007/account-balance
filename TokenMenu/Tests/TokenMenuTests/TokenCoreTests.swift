@@ -150,7 +150,7 @@ final class TokenCoreTests: XCTestCase {
     // MARK: - 智谱配额
 
     private let zhipuJSON = """
-    {"success": true, "data": {"level": "GLM Coding Plan Plus", "limits": [
+    {"code": 200, "msg": "success", "data": {"level": "GLM Coding Plan Plus", "limits": [
       {"type": "TOKENS_LIMIT", "unit": 3, "percentage": 12.5, "nextResetTime": "2026-08-20T10:00:00+08:00"},
       {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 40.0, "nextResetTime": "2026-08-25T10:00:00+08:00"},
       {"type": "TIME_LIMIT", "percentage": 3.0, "usageDetails": [
@@ -159,9 +159,20 @@ final class TokenCoreTests: XCTestCase {
     ]}}
     """
 
+    private let zhipuBalanceJSON = """
+    {"code": 200, "msg": "success", "rows": [
+      {"tokenBalance": 125000000, "tokensMagnitude": 1, "status": "EFFECTIVE",
+       "resourcePackageName": "GLM-4.6 资源包", "suitableModel": "glm-4.6"},
+      {"tokenBalance": 5000, "tokensMagnitude": 1, "status": "EXPIRED",
+       "resourcePackageName": "旧包", "suitableModel": "glm-4.5"}
+    ]}
+    """
+
     func testZhipuQuotaDecoding() throws {
         let q = try JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
-        XCTAssertEqual(q.success, true)
+        XCTAssertEqual(q.code, 200)
+        XCTAssertEqual(q.msg, "success")
+        XCTAssertTrue(q.isOk)
         XCTAssertEqual(q.data?.level, "GLM Coding Plan Plus")
         XCTAssertEqual(q.data?.limits?.count, 3)
         XCTAssertEqual(ZhipuQuotaHelper.tokensWindowPercentage(q), 12.5)
@@ -170,6 +181,18 @@ final class TokenCoreTests: XCTestCase {
         XCTAssertEqual(time?.percentage, 3.0)
         XCTAssertEqual(time?.usage.first?.modelCode, "glm-4.6")
         XCTAssertEqual(ZhipuQuotaHelper.percent(12.5), "12.5%")
+    }
+
+    func testZhipuTokenAccountsDecoding() throws {
+        let a = try JSONDecoder().decode(ZhipuTokenAccounts.self, from: Data(zhipuBalanceJSON.utf8))
+        XCTAssertTrue(a.isOk)
+        XCTAssertEqual(a.rows?.count, 2)
+        XCTAssertEqual(a.effectiveRows.count, 1)  // 只保留 EFFECTIVE
+        XCTAssertEqual(a.totalTokenBalance, 125000000)
+        XCTAssertEqual(a.effectiveRows.first?.resourcePackageName, "GLM-4.6 资源包")
+        XCTAssertEqual(formatTokenAmount(125_000_000), "1.25亿")
+        XCTAssertEqual(formatTokenAmount(12_000), "1.20万")
+        XCTAssertEqual(formatTokenAmount(999), "999")
     }
 
     func testZhipuQuotaDecodingWithoutLimitFields() throws {
@@ -188,10 +211,14 @@ final class TokenCoreTests: XCTestCase {
         XCTAssertEqual(store.zhipuStatusText, "未配置")
         store.zhipu = .failed("boom")
         XCTAssertEqual(store.zhipuStatusText, "查询失败")
-        let q = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
-        store.zhipu = .loaded(q)
-        XCTAssertEqual(store.zhipuStatusText, "5h 已用 12.5%")
+        let accounts = try! JSONDecoder().decode(ZhipuTokenAccounts.self, from: Data(zhipuBalanceJSON.utf8))
+        let quota = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
+        store.zhipu = .loaded(ZhipuBalanceData(accounts: accounts, quota: quota))
+        XCTAssertEqual(store.zhipuStatusText, "Token 余额 1.25亿")
         XCTAssertEqual(store.zhipuPercentage, 12.5)
+        store.zhipu = .loaded(ZhipuBalanceData(accounts: accounts, quota: nil))
+        XCTAssertEqual(store.zhipuStatusText, "Token 余额 1.25亿")
+        XCTAssertEqual(store.zhipuPercentage, 0.0)  // 有余额无配额 → 绿色档
     }
 
     @MainActor
