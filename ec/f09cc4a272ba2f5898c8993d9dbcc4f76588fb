@@ -1,0 +1,74 @@
+.env.example
+  h_f7edc9edffde80 12-15,23-24
+README.md
+  h_f7edc9edffde80 13,16-17,33,36,45-47,63,65,101-113,146-157
+TokenMenu/README.md
+  h_f7edc9edffde80 5-7,9-11,18,33-35
+TokenMenu/Resources/Info.plist
+  h_f7edc9edffde80 18
+TokenMenu/Sources/TokenCore/BalanceStore.swift
+  h_f7edc9edffde80 12,20,28,47,56,68,77,94,108,157-177,202,344-372,377-414
+TokenMenu/Sources/TokenCore/KeychainStore.swift
+  h_f7edc9edffde80 14
+TokenMenu/Sources/TokenCore/Models.swift
+  h_f7edc9edffde80 46-79
+TokenMenu/Sources/TokenCore/ZhipuClient.swift
+  h_f7edc9edffde80 1-52
+TokenMenu/Sources/TokenMenu/BalancePanel.swift
+  h_f7edc9edffde80 105,113-114,180,300-319,600-741
+TokenMenu/Sources/TokenMenu/ScreenshotRenderer.swift
+  h_f7edc9edffde80 43-59
+TokenMenu/Sources/TokenMenu/SettingsView.swift
+  h_f7edc9edffde80 12,15,85-111,224-257
+TokenMenu/Tests/TokenMenuTests/TightenACLTests.swift
+  h_f7edc9edffde80 40
+TokenMenu/Tests/TokenMenuTests/TokenCoreTests.swift
+  h_f7edc9edffde80 150-196
+check_balance.py
+  h_f7edc9edffde80 4,8-9,12,26-28,338-416,468,494-502
+excel_clone/__init__.py
+  h_f7edc9edffde80 1-22
+excel_clone/app.py
+  h_f7edc9edffde80 1-192
+excel_clone/charts.py
+  h_f7edc9edffde80 1-242
+excel_clone/collab.py
+  h_f7edc9edffde80 1-297
+excel_clone/formula.py
+  h_f7edc9edffde80 1-673
+excel_clone/macros.py
+  h_f7edc9edffde80 1-419
+excel_clone/model.py
+  h_f7edc9edffde80 1-245
+excel_clone/pivot.py
+  h_f7edc9edffde80 1-226
+excel_clone/values.py
+  h_f7edc9edffde80 1-110
+tests/test_app.py
+  h_f7edc9edffde80 1-71
+tests/test_charts.py
+  h_f7edc9edffde80 1-104
+tests/test_collab.py
+  h_f7edc9edffde80 1-127
+tests/test_formula.py
+  h_f7edc9edffde80 1-165
+tests/test_macros.py
+  h_f7edc9edffde80 1-167
+tests/test_model.py
+  h_f7edc9edffde80 1-115
+tests/test_pivot.py
+  h_f7edc9edffde80 1-124
+tests/test_zhipu_cli.py
+  h_f7edc9edffde80 1-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "ecf09cc4a272ba2f5898c8993d9dbcc4f76588fb",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}
