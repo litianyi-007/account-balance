@@ -125,11 +125,22 @@ public final class BalanceStore: ObservableObject {
         return v
     }
 
-    /// 两侧 CNY 合计（DeepSeek CNY 总余额 + 火山引擎可用余额）；
-    /// 任一侧没有 CNY 数据时为 nil（此时「全部」视图显示占位）。
+    /// 智谱现金余额（元，account 报告接口）；未加载/无数据显示 nil。
+    public var zhipuCashBalance: Double? {
+        guard case .loaded(let d) = zhipu else { return nil }
+        return d.balance
+    }
+
+    /// 全部视图汇总：DeepSeek CNY 总余额 + 火山引擎可用余额 + 智谱现金余额。
+    /// 只累加“已成功加载”的提供商；至少一家已加载才返回数值（失败/未配置的家
+    /// 不计入，状态摘要行会显示各家状态供对照）。
     public var totalCNY: Double? {
-        guard let d = deepseekCNYTotal, let v = volcAvailable else { return nil }
-        return d + v
+        var total = 0.0
+        var any = false
+        if let d = deepseekCNYTotal { total += d; any = true }
+        if let v = volcAvailable { total += v; any = true }
+        if let z = zhipuCashBalance { total += z; any = true }
+        return any ? total : nil
     }
 
     /// DeepSeek 状态摘要文本（「全部」视图用）。

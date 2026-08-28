@@ -122,16 +122,38 @@ final class TokenCoreTests: XCTestCase {
     }
 
     @MainActor
-    func testTotalCNYNilWhenSideMissingOrUnloaded() {
+    func testTotalCNYIncludesLoadedOnly() {
         let store = BalanceStore()
         XCTAssertNil(store.totalCNY)
         store.deepseek = .loaded(dsBalance(cny: "110.00"))
-        XCTAssertNil(store.totalCNY) // 火山未加载
+        // 火山未加载 → 只算 deepseek
+        XCTAssertEqual(store.totalCNY ?? 0, 110.00, accuracy: 0.0001)
         store.volc = .loaded(VolcResult(
             AccountID: 1, AvailableBalance: nil, CashBalance: nil,
             FreezeAmount: nil, ArrearsBalance: nil, CreditLimit: nil
         ))
-        XCTAssertNil(store.totalCNY) // 火山字段缺失
+        // 火山字段缺失 → 仍只算 deepseek
+        XCTAssertEqual(store.totalCNY ?? 0, 110.00, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testTotalCNYIncludesZhipuCashBalance() {
+        let store = BalanceStore()
+        store.deepseek = .loaded(dsBalance(cny: "32.41"))
+        store.volc = .loaded(VolcResult(
+            AccountID: 1, AvailableBalance: "58.10", CashBalance: "58.10",
+            FreezeAmount: "0.00", ArrearsBalance: "0.00", CreditLimit: "0.00"
+        ))
+        XCTAssertEqual(store.totalCNY ?? 0, 90.51, accuracy: 0.0001)
+        // 智谱现金余额加入汇总
+        let report = try! JSONDecoder().decode(ZhipuAccountReport.self,
+                                               from: Data(zhipuAccountJSON.utf8))
+        store.zhipu = .loaded(ZhipuBalanceData(account: report))
+        XCTAssertEqual(store.totalCNY ?? 0, 190.4882786, accuracy: 0.01)
+        XCTAssertEqual(store.zhipuCashBalance ?? 0, 99.9782786, accuracy: 0.0001)
+        // 智谱未配置/失败 → 不计入但其他两家仍汇总
+        store.zhipu = .notConfigured
+        XCTAssertEqual(store.totalCNY ?? 0, 90.51, accuracy: 0.0001)
     }
 
     @MainActor
@@ -144,7 +166,8 @@ final class TokenCoreTests: XCTestCase {
         ))
         XCTAssertNil(store.deepseekCNYTotal)
         XCTAssertEqual(store.volcAvailable, 88.50)
-        XCTAssertNil(store.totalCNY) // DeepSeek 无 CNY，不参与 CNY 合计
+        // DeepSeek 无 CNY 不计入；已加载的火花仍汇总
+        XCTAssertEqual(store.totalCNY ?? 0, 88.50, accuracy: 0.0001)
     }
 
     // MARK: - 智谱配额
