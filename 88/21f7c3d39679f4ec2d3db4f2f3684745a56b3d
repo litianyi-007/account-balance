@@ -1,0 +1,16 @@
+TokenMenu/Sources/TokenCore/BalanceStore.swift
+  h_f7edc9edffde80 128-136,138-143
+TokenMenu/Tests/TokenMenuTests/TokenCoreTests.swift
+  h_f7edc9edffde80 125,129-130,135-156,169-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "8821f7c3d39679f4ec2d3db4f2f3684745a56b3d",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}
