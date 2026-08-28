@@ -30,7 +30,7 @@
   - **All / 全部**: combined CNY total and per-provider overview rows (click a row to focus it);
   - **DeepSeek**: available balance (total, CNY first), granted / topped-up breakdown, per-currency details;
   - **Volcengine**: available balance + **credit limit**, cash / frozen / arrears breakdown, account ID and all fields returned by the API;
-  - **Zhipu (智谱)**: GLM Coding Plan **quota** — plan tier, 5h token window usage %, weekly quota, time limit with per-model breakdown (Zhipu exposes no public cash-balance API; see README note).
+  - **Zhipu (智谱)**: **cash balance** (live-verified `query-customer-account-report`: balance/available, top-up & grant, spend, frozen, credit status) plus Token resource-package balance and GLM Coding Plan quota (optional add-ons).
   - **stale-while-revalidate**: every panel open shows the last-known data instantly, then
     re-queries in the background; a failed refresh keeps the last data with a hint (never blanks).
 - **CLI (`check_balance.py`)** — `all` / `deepseek` / `volc` / `zhipu`, `--json` output, masks every key in output.
@@ -62,7 +62,7 @@ export VOLC_SECRET_KEY=xxxx
 
 python3 check_balance.py all          # DeepSeek + Volcengine + Zhipu
 python3 check_balance.py deepseek     # one side only
-python3 check_balance.py zhipu        # Zhipu GLM Coding Plan quota only
+python3 check_balance.py zhipu        # Zhipu cash balance (+ packages & quota)
 python3 check_balance.py all --json   # machine-readable output
 ```
 
@@ -161,6 +161,17 @@ swift test          # signature vectors, decoding, summary math, diagnostics
 - Semantic-ish tags: `v1.0.0` … Tagging pushes trigger the release build (see
   `.github/workflows/release.yml`) which packages `Token.app` as a downloadable artifact.
 - Changelog is maintained in this README (see below).
+
+## 📄 Changelog / 更新记录
+
+### v1.2.2 (2026-08-28)
+- UX: 「全部」summary status line shows Zhipu as status-only (正常/查询中/未配置/失败);
+  amounts stay in the Zhipu card & overview row (no longer in the status line).
+
+### v1.2.1 (2026-08-28)
+- Fixed: 「全部」total now includes **Zhipu cash balance**
+  (DeepSeek CNY + Volc available + Zhipu cash); only successfully loaded providers
+  are summed. Verified live: 31.17 + 58.10 + 99.98 = ¥189.25.
 
 ## 📄 Changelog / 更新记录
 
