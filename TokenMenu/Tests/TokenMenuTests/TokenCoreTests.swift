@@ -257,13 +257,13 @@ final class TokenCoreTests: XCTestCase {
         let accounts = try! JSONDecoder().decode(ZhipuTokenAccounts.self, from: Data(zhipuBalanceJSON.utf8))
         let quota = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
         store.zhipu = .loaded(ZhipuBalanceData(account: report, accounts: accounts, quota: quota))
-        XCTAssertEqual(store.zhipuStatusText, "现金余额 ¥99.98")
+        XCTAssertEqual(store.zhipuStatusText, "正常")
         XCTAssertEqual(store.zhipuPercentage, 0.0)
         store.zhipu = .loaded(ZhipuBalanceData(account: report, accounts: accounts, quota: nil))
-        XCTAssertEqual(store.zhipuStatusText, "现金余额 ¥99.98")
-        // 无账户报告时回退 Token 余额
+        XCTAssertEqual(store.zhipuStatusText, "正常")
+        // 无账户报告时也仅显示状态（金额在卡片/概览行）
         store.zhipu = .loaded(ZhipuBalanceData(accounts: accounts, quota: nil))
-        XCTAssertEqual(store.zhipuStatusText, "Token 余额 1.25亿")
+        XCTAssertEqual(store.zhipuStatusText, "正常")
     }
 
     @MainActor

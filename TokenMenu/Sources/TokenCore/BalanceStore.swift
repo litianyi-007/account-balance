@@ -165,24 +165,16 @@ public final class BalanceStore: ObservableObject {
         }
     }
 
-    /// 智谱配额状态摘要（「全部」视图与概览行用）。
+    /// 智谱状态摘要（「全部」视图汇总行用）：只显示是否正常，不展示金额
+    /// （金额在智谱卡片与概览行中展示）。
     public var zhipuStatusText: String {
         switch zhipu {
         case .idle: return "未查询"
         case .loading: return "查询中…"
         case .notConfigured: return "未配置"
         case .failed: return "查询失败"
-        case .loaded(let d):
-            if let balance = d.balance {
-                return "现金余额 ¥\(String(format: "%.2f", balance))"
-            }
-            if let accounts = d.accounts, accounts.totalTokenBalance > 0 {
-                return "Token 余额 \(formatTokenAmount(accounts.totalTokenBalance))"
-            }
-            if let quota = d.quota, let pct = ZhipuQuotaHelper.tokensWindowPercentage(quota) {
-                return "5h 已用 \(ZhipuQuotaHelper.percent(pct))"
-            }
-            return d.accounts?.effectiveRows.first?.resourcePackageName ?? "可用"
+        case .loaded:
+            return "正常"
         }
     }
 
