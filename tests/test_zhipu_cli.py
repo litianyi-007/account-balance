@@ -7,6 +7,14 @@ from unittest import mock
 
 import check_balance as cb
 
+ACCOUNT_JSON = {
+    "code": 200, "msg": "Operation successful", "success": True,
+    "data": {"balance": 99.9782786, "rechargeAmount": 100.0, "giveAmount": 0.0,
+             "totalSpendAmount": 0.0217214, "todaySpendAmount": None,
+             "availableBalance": 99.9782786, "frozenBalance": 0,
+             "creditStatus": "NOT_OPEN", "modelSpendAmountList": None, "isKA": False},
+}
+
 BALANCE_JSON = {
     "code": 200,
     "msg": "成功",
@@ -92,6 +100,8 @@ class ZhipuCliTests(unittest.TestCase):
 
     def test_run_zhipu_masks_key(self, capsys=None):
         with mock.patch.object(cb, "get_secret", return_value="sk-abcdefgh12345678"), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
              mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
              mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON):
             out = cb.run_zhipu(json_out=False)
@@ -133,24 +143,55 @@ class ZhipuCliTests(unittest.TestCase):
 
     def test_run_zhipu_json(self):
         with mock.patch.object(cb, "get_secret", return_value="sk-abcdefgh12345678"), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
              mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
              mock.patch.object(cb, "query_zhipu", return_value=QUOTA_JSON):
             r = cb.run_zhipu(json_out=True)
         self.assertEqual(r["provider"], "zhipu")
         self.assertEqual(r["api_key_masked"], cb.mask_key("sk-abcdefgh12345678"))
+        self.assertAlmostEqual(r["data"]["account"]["availableBalance"], 99.9782786)
         self.assertEqual(len(r["data"]["tokenAccounts"]), 2)
         self.assertEqual(r["data"]["quota"]["data"]["level"], "GLM Coding Plan Plus")
 
     def test_run_zhipu_quota_failure_tolerated(self):
         with mock.patch.object(cb, "get_secret", return_value="sk-x"), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
              mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
              mock.patch.object(cb, "query_zhipu", side_effect=RuntimeError("quota down")):
             r = cb.run_zhipu(json_out=True)
         self.assertEqual(r["provider"], "zhipu")
         self.assertIn("quota down", r["data"]["quota_error"])
 
+    def test_query_zhipu_account(self):
+        captured = {}
+
+        def fake_request(url, method="GET", body=None, headers=None, timeout=None):
+            captured["url"] = url
+            return 200, ACCOUNT_JSON, "ok"
+
+        with mock.patch.object(cb, "http_request", side_effect=fake_request):
+            d = cb.query_zhipu_account("sk-test123456")
+        self.assertEqual(captured["url"],
+                         "https://bigmodel.cn/api/biz/account/query-customer-account-report")
+        self.assertAlmostEqual(d["availableBalance"], 99.9782786)
+
+    def test_query_zhipu_account_missing_balance(self):
+        with mock.patch.object(cb, "http_request",
+                               return_value=(200, {"code": 200, "data": {}}, "x")):
+            with self.assertRaises(RuntimeError):
+                cb.query_zhipu_account("k")
+
+    def test_format_zhipu_account(self):
+        out = cb.format_zhipu_account(ACCOUNT_JSON["data"])
+        self.assertIn("¥99.98", out)
+        self.assertIn("¥100.00", out)
+        self.assertIn("¥0.02", out)
+
     def test_zhipu_in_all_targets(self):
         with mock.patch.object(cb, "get_secret", side_effect=lambda *names: "x" if names[0] == "ZHIPU_API_KEY" else None), \
+             mock.patch.object(cb, "query_zhipu_account", return_value=ACCOUNT_JSON["data"]), \
              mock.patch.object(cb, "query_zhipu_balance", return_value=BALANCE_JSON["rows"]), \
              mock.patch.object(cb, "query_volcengine", side_effect=RuntimeError("no volc")), \
              mock.patch.object(cb, "query_deepseek", side_effect=RuntimeError("no ds")):

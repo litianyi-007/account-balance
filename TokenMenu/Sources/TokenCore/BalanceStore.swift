@@ -162,24 +162,28 @@ public final class BalanceStore: ObservableObject {
         case .notConfigured: return "未配置"
         case .failed: return "查询失败"
         case .loaded(let d):
-            let balance = d.accounts.totalTokenBalance
-            if balance > 0 {
-                return "Token 余额 \(formatTokenAmount(balance))"
+            if let balance = d.balance {
+                return "现金余额 ¥\(String(format: "%.2f", balance))"
+            }
+            if let accounts = d.accounts, accounts.totalTokenBalance > 0 {
+                return "Token 余额 \(formatTokenAmount(accounts.totalTokenBalance))"
             }
             if let quota = d.quota, let pct = ZhipuQuotaHelper.tokensWindowPercentage(quota) {
                 return "5h 已用 \(ZhipuQuotaHelper.percent(pct))"
             }
-            return d.accounts.effectiveRows.first?.resourcePackageName ?? "可用"
+            return d.accounts?.effectiveRows.first?.resourcePackageName ?? "可用"
         }
     }
 
     /// 智谱状态点着色：有余额绿；配额 70/90 阈值黄/红。
     public var zhipuPercentage: Double? {
         guard case .loaded(let d) = zhipu else { return nil }
+        if d.balance != nil { return 0.0 }
         if let quota = d.quota {
             return ZhipuQuotaHelper.tokensWindowPercentage(quota)
         }
-        return d.accounts.totalTokenBalance > 0 ? 0 : nil
+        if let accounts = d.accounts, accounts.totalTokenBalance > 0 { return 0.0 }
+        return nil
     }
 
     // MARK: - 凭证
@@ -367,9 +371,9 @@ public final class BalanceStore: ObservableObject {
             DebugLog.log("zhipu: querying (key len=\(key.count), stale=\(hasStaleData))")
             do {
                 let result = try await ZhipuClient().fetchAll(apiKey: key)
-                zhipu = .loaded(ZhipuBalanceData(accounts: result.accounts, quota: result.quota))
-                DebugLog.log("zhipu: loaded accounts=\(result.accounts.effectiveRows.count) " +
-                             "total=\(result.accounts.totalTokenBalance) quota=\(result.quota == nil ? "none" : (result.quota?.isOk == true ? "ok" : "no-data"))")
+                zhipu = .loaded(result)
+                let bal = result.account?.data?.displayBalance.map { String(format: "%.2f", $0) } ?? "nil"
+                DebugLog.log("zhipu: loaded balance=\(bal) accounts=\(result.accounts?.effectiveRows.count ?? 0) quota=\(result.quota == nil ? "none" : "ok")")
             } catch {
                 if hasStaleData {
                     DebugLog.log("zhipu: refresh failed, keeping stale data: \(error.localizedDescription)")
@@ -387,12 +391,27 @@ public final class BalanceStore: ObservableObject {
 // MARK: - 智谱组合数据（Token 余额 + 可选 Coding Plan 配额）
 
 public struct ZhipuBalanceData: Equatable, Sendable {
-    public let accounts: ZhipuTokenAccounts
+    /// 现金账户余额（query-customer-account-report，主数据）
+    public let account: ZhipuAccountReport?
+    /// Token 资源包（tokenAccounts，附加）
+    public let accounts: ZhipuTokenAccounts?
+    /// GLM Coding Plan 配额（附加）
     public let quota: ZhipuQuota?
 
-    public init(accounts: ZhipuTokenAccounts, quota: ZhipuQuota?) {
+    public init(account: ZhipuAccountReport? = nil,
+                accounts: ZhipuTokenAccounts? = nil,
+                quota: ZhipuQuota? = nil) {
+        self.account = account
         self.accounts = accounts
         self.quota = quota
+    }
+
+    /// 现金余额（元）。
+    public var balance: Double? { account?.data?.displayBalance }
+
+    /// 资源配置按 effective/全量（无账户报告时使用）。
+    public var effectiveAccounts: [ZhipuTokenAccount] {
+        (accounts?.effectiveRows ?? [])
     }
 }
 

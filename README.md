@@ -98,9 +98,19 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 | `AvailableBalance` | Available balance |
 | `CashBalance` / `FreezeAmount` / `ArrearsBalance` / `CreditLimit` | Cash / frozen / arrears / **credit limit** |
 
-### Zhipu (bigmodel.cn) — Token balance & Coding Plan quota
+### Zhipu (bigmodel.cn) — Cash balance, token packages & Coding Plan quota
 
-**Balance (Token resource packages)** — `GET https://bigmodel.cn/api/biz/tokenAccounts/list/my`
+**Cash account balance** (primary, live-verified) — `GET https://bigmodel.cn/api/biz/account/query-customer-account-report`
+
+| Field | Meaning |
+|---|---|
+| `data.balance` / `data.availableBalance` | Cash balance (¥) — available first |
+| `data.rechargeAmount` / `data.giveAmount` | Top-up / granted amounts |
+| `data.totalSpendAmount` / `data.todaySpendAmount` | Total / today spend |
+| `data.frozenBalance` / `data.creditStatus` | Frozen amount / credit status |
+| `data.modelSpendAmountList[]` | Per-model spend (when present) |
+
+**Token resource packages** — `GET https://bigmodel.cn/api/biz/tokenAccounts/list/my`
 
 | Field | Meaning |
 |---|---|
@@ -117,11 +127,9 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 | `limits[].percentage` / `nextResetTime` | Usage % and reset time |
 | `usageDetails[]` | Per-model usage breakdown (TIME_LIMIT) |
 
-> **Note**: Zhipu exposes no public cash-account API; the tokenAccounts endpoint returns
-> Token resource-package balances (closest official "balance"), battle-tested by
-> community tooling ([cc-zhipu-hud](https://github.com/beiyuii/cc-zhipu-hud)). The Coding
-> Plan quota endpoint is queried additionally and silently skipped when not a plan
-> subscriber. Auth is `Bearer <ZHIPU_API_KEY>` in both cases.
+> **Note**: The cash-account endpoint was verified live (`balance=99.98` returned for a
+> real API key). Token packages & Coding Plan quota are additive and silently skipped
+> when absent. Auth is `Bearer <ZHIPU_API_KEY>` in all cases.
 
 > These are account balances/limits, not model RPM/TPM quotas or resource-package remaining.
 
@@ -153,6 +161,17 @@ swift test          # signature vectors, decoding, summary math, diagnostics
 - Semantic-ish tags: `v1.0.0` … Tagging pushes trigger the release build (see
   `.github/workflows/release.yml`) which packages `Token.app` as a downloadable artifact.
 - Changelog is maintained in this README (see below).
+
+## 📄 Changelog / 更新记录
+
+### v1.2.0 (2026-08-28)
+- Added: Zhipu **cash account balance** via
+  `GET bigmodel.cn/api/biz/account/query-customer-account-report` (live-verified:
+  `balance=99.98`); shows balance/available, top-up & granted amounts, total/today
+  spend, frozen amount, credit status and per-model spend.
+- Token resource-package balance & Coding Plan quota remain as additive sections,
+  silently skipped when absent.
+- CLI prints cash balance first; `--json` includes `data.account`.
 
 ## 📄 Changelog / 更新记录
 

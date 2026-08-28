@@ -168,6 +168,25 @@ final class TokenCoreTests: XCTestCase {
     ]}
     """
 
+    private let zhipuAccountJSON = """
+    {"code": 200, "msg": "Operation successful", "success": true, "data": {
+      "balance": 99.9782786, "rechargeAmount": 100.0, "giveAmount": 0.0,
+      "totalSpendAmount": 0.0217214, "todaySpendAmount": null,
+      "availableBalance": 99.9782786, "frozenBalance": 0, "creditBalance": null,
+      "availableCreditBalance": null, "creditStatus": "NOT_OPEN",
+      "modelSpendAmountList": null, "isKA": false}}
+    """
+
+    func testZhipuAccountReportDecoding() throws {
+        let r = try JSONDecoder().decode(ZhipuAccountReport.self, from: Data(zhipuAccountJSON.utf8))
+        XCTAssertTrue(r.isOk)
+        XCTAssertEqual(r.data?.availableBalance ?? 0, 99.9782786, accuracy: 0.0001)
+        XCTAssertEqual(r.data?.displayBalance ?? 0, 99.9782786, accuracy: 0.0001)
+        XCTAssertEqual(r.data?.rechargeAmount, 100.0)
+        XCTAssertEqual(r.data?.creditStatus, "NOT_OPEN")
+        XCTAssertNil(r.data?.modelSpendAmountList)
+    }
+
     func testZhipuQuotaDecoding() throws {
         let q = try JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
         XCTAssertEqual(q.code, 200)
@@ -211,14 +230,17 @@ final class TokenCoreTests: XCTestCase {
         XCTAssertEqual(store.zhipuStatusText, "未配置")
         store.zhipu = .failed("boom")
         XCTAssertEqual(store.zhipuStatusText, "查询失败")
+        let report = try! JSONDecoder().decode(ZhipuAccountReport.self, from: Data(zhipuAccountJSON.utf8))
         let accounts = try! JSONDecoder().decode(ZhipuTokenAccounts.self, from: Data(zhipuBalanceJSON.utf8))
         let quota = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuJSON.utf8))
-        store.zhipu = .loaded(ZhipuBalanceData(accounts: accounts, quota: quota))
-        XCTAssertEqual(store.zhipuStatusText, "Token 余额 1.25亿")
-        XCTAssertEqual(store.zhipuPercentage, 12.5)
+        store.zhipu = .loaded(ZhipuBalanceData(account: report, accounts: accounts, quota: quota))
+        XCTAssertEqual(store.zhipuStatusText, "现金余额 ¥99.98")
+        XCTAssertEqual(store.zhipuPercentage, 0.0)
+        store.zhipu = .loaded(ZhipuBalanceData(account: report, accounts: accounts, quota: nil))
+        XCTAssertEqual(store.zhipuStatusText, "现金余额 ¥99.98")
+        // 无账户报告时回退 Token 余额
         store.zhipu = .loaded(ZhipuBalanceData(accounts: accounts, quota: nil))
         XCTAssertEqual(store.zhipuStatusText, "Token 余额 1.25亿")
-        XCTAssertEqual(store.zhipuPercentage, 0.0)  // 有余额无配额 → 绿色档
     }
 
     @MainActor

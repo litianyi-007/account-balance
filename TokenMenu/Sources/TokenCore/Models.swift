@@ -123,3 +123,71 @@ public struct ZhipuTokenAccount: Codable, Equatable, Sendable, Identifiable {
 
     public var id: String { resourcePackageName ?? "pkg" }
 }
+
+// MARK: - 智谱现金账户余额（账户报告接口，实测可用）
+// 实测 GET https://bigmodel.cn/api/biz/account/query-customer-account-report
+// 响应: {"code":200,"msg":"Operation successful","success":true,"data":{
+//        "balance":99.9782786,"rechargeAmount":100.0,"giveAmount":0.0,
+//        "totalSpendAmount":0.0217214,"todaySpendAmount":null,
+//        "availableBalance":99.9782786,"frozenBalance":0,"creditBalance":null,
+//        "availableCreditBalance":null,"creditStatus":"NOT_OPEN",
+//        "modelSpendAmountList":null,"isKA":false}}
+
+public struct ZhipuAccountReport: Codable, Equatable, Sendable {
+    public let code: Int?
+    public let msg: String?
+    public let success: Bool?
+    public let data: ZhipuAccountData?
+
+    public var isOk: Bool { success == true || code == 200 }
+}
+
+public struct ZhipuAccountData: Codable, Equatable, Sendable {
+    public let balance: Double?
+    public let rechargeAmount: Double?
+    public let giveAmount: Double?
+    public let totalSpendAmount: Double?
+    public let todaySpendAmount: Double?
+    public let availableBalance: Double?
+    public let frozenBalance: Double?
+    public let creditBalance: Double?
+    public let availableCreditBalance: Double?
+    public let creditStatus: String?
+    public let modelSpendAmountList: [ZhipuModelSpend]?
+    public let isKA: Bool?
+
+    /// 展示用余额：可用余额优先，回退 balance。
+    public var displayBalance: Double? { availableBalance ?? balance }
+}
+
+/// 按模型消费明细（字段名/类型按线上宽松解析，不因未知结构导致整体失败）。
+public struct ZhipuModelSpend: Codable, Equatable, Sendable {
+    public let modelCode: String?
+    public let spendAmount: Double?
+
+    struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+        init(stringValue: String) { self.stringValue = stringValue; self.intValue = nil }
+        init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        modelCode = (try? c.decode(String.self, forKey: AnyKey(stringValue: "modelCode")))
+            ?? (try? c.decode(String.self, forKey: AnyKey(stringValue: "modelName")))
+        spendAmount = Self._readAmount(c)
+    }
+
+    private static func _readAmount(_ c: KeyedDecodingContainer<AnyKey>) -> Double? {
+        for key in ["spendAmount", "amount", "spend"] {
+            if let v = try? c.decode(Double.self, forKey: AnyKey(stringValue: key)) {
+                return v
+            }
+            if let v = try? c.decode(String.self, forKey: AnyKey(stringValue: key)) {
+                if let d = Double(v) { return d }
+            }
+        }
+        return nil
+    }
+}

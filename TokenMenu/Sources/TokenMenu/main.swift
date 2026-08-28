@@ -54,4 +54,38 @@ if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--self-test" {
     exit(0)
 }
 
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--probe-zhipu" {
+    // 运维调查：实测智谱候选余额接口（响应不含密钥，不会输出 key）
+    guard let key = KeychainStore.load(KeychainStore.Account.zhipuAPIKey) else {
+        print("no zhipu key in keychain")
+        exit(1)
+    }
+    let endpoints = [
+        "https://bigmodel.cn/api/biz/account/query-customer-account-report",
+        "https://open.bigmodel.cn/api/paas/v4/balance",
+    ]
+    for urlStr in endpoints {
+        guard let url = URL(string: urlStr) else { continue }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let sem = DispatchSemaphore(value: 0)
+        var result = "NO-RESPONSE"
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err {
+                result = "ERR \(err.localizedDescription)"
+            } else {
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let body = data.map { String(data: $0, encoding: .utf8) ?? "" } ?? ""
+                result = "HTTP \(status) BODY: \(String(body.prefix(800)))"
+            }
+            sem.signal()
+        }.resume()
+        sem.wait()
+        print("=== \(urlStr)\n\(result)\n")
+    }
+    exit(0)
+}
+
 TokenMenuApp.main()

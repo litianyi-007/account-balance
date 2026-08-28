@@ -59,6 +59,40 @@ public struct ZhipuClient: Sendable {
         return decoded
     }
 
+    // MARK: - 现金账户余额（账户报告接口，实测可用）
+
+    public func fetchAccountReport(apiKey: String) async throws -> ZhipuAccountReport {
+        guard let url = URL(string: bizBaseURL + "/api/biz/account/query-customer-account-report") else {
+            throw APIError(status: 0, message: "bizBaseURL 非法: \(bizBaseURL)")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 {
+            throw APIError(status: status, message: "鉴权失败，请检查 API Key 是否有效（401/403）")
+        }
+        guard status == 200 else {
+            let raw = String(data: data, encoding: .utf8) ?? ""
+            throw APIError(status: status, message: raw.isEmpty ? "HTTP \(status)" : raw)
+        }
+        let decoded: ZhipuAccountReport
+        do {
+            decoded = try JSONDecoder().decode(ZhipuAccountReport.self, from: data)
+        } catch {
+            throw APIError(status: status, message: "响应解析失败: \(error.localizedDescription)")
+        }
+        guard decoded.isOk else {
+            throw APIError(status: status, message: decoded.msg ?? "接口返回失败（code=\(decoded.code.map(String.init) ?? "?")）")
+        }
+        guard decoded.data != nil else {
+            throw APIError(status: status, message: "响应中未找到账户数据（data 缺失）")
+        }
+        return decoded
+    }
+
     // MARK: - Coding Plan 配额
 
     public func fetchQuota(apiKey: String) async throws -> ZhipuQuota {
@@ -92,10 +126,11 @@ public struct ZhipuClient: Sendable {
         return decoded
     }
 
-    /// 组合查询：余额为主；配额失败时仍返回余额（配额置 nil）。
-    public func fetchAll(apiKey: String) async throws -> (accounts: ZhipuTokenAccounts, quota: ZhipuQuota?) {
-        async let accounts = fetchBalance(apiKey: apiKey)
+    /// 组合查询：现金账户报告为主；资源包/配额查询失败时静默降级（不影响主数据）。
+    public func fetchAll(apiKey: String) async throws -> ZhipuBalanceData {
+        let report = try await fetchAccountReport(apiKey: apiKey)
+        let accounts = try? await fetchBalance(apiKey: apiKey)
         let quota = try? await fetchQuota(apiKey: apiKey)
-        return (try await accounts, quota)
+        return ZhipuBalanceData(account: report, accounts: accounts, quota: quota)
     }
 }

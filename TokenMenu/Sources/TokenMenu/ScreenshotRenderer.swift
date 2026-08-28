@@ -55,9 +55,17 @@ enum ScreenshotRenderer {
           {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 40.0, "nextResetTime": "2026-08-25T10:00:00+08:00"}
         ]}}
         """
+        let zhipuAccountJSON = """
+        {"code": 200, "msg": "Operation successful", "success": true, "data": {
+          "balance": 99.98, "rechargeAmount": 100.0, "giveAmount": 0.0,
+          "totalSpendAmount": 0.02, "todaySpendAmount": 0.02,
+          "availableBalance": 99.98, "frozenBalance": 0.0,
+          "creditStatus": "NOT_OPEN", "modelSpendAmountList": null, "isKA": false}}
+        """
         let zhipuAccounts = try! JSONDecoder().decode(ZhipuTokenAccounts.self, from: Data(zhipuBalanceJSON.utf8))
         let zhipuQuota = try! JSONDecoder().decode(ZhipuQuota.self, from: Data(zhipuQuotaJSON.utf8))
-        store.zhipu = .loaded(ZhipuBalanceData(accounts: zhipuAccounts, quota: zhipuQuota))
+        let zhipuAccount = try! JSONDecoder().decode(ZhipuAccountReport.self, from: Data(zhipuAccountJSON.utf8))
+        store.zhipu = .loaded(ZhipuBalanceData(account: zhipuAccount, accounts: zhipuAccounts, quota: zhipuQuota))
         store.filter = .zhipu
         try renderView(BalancePanel(store: store), to: dir + "/screenshot-zhipu.png", size: panelSize)
 

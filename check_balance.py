@@ -354,6 +354,28 @@ ZHIPU_BIZ_BASE = "https://bigmodel.cn"
 # （普通 API Key 账号适用）。查询顺序：余额（主）→ Coding Plan 配额（附加，可失败）。
 
 
+def query_zhipu_account(api_key, biz_base=ZHIPU_BIZ_BASE):
+    """现金账户余额：GET /api/biz/account/query-customer-account-report（实测可用）。"""
+    url = biz_base.rstrip("/") + "/api/biz/account/query-customer-account-report"
+    status, data, raw = http_request(
+        url,
+        method="GET",
+        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+    )
+    if status in (401, 403):
+        raise RuntimeError(f"智谱接口鉴权失败（HTTP {status}）: 请检查 ZHIPU_API_KEY 是否有效")
+    if status != 200:
+        msg = (data or {}).get("msg") if isinstance(data, dict) else None
+        raise RuntimeError(f"智谱接口返回 HTTP {status}: {msg or raw.strip()[:200]}")
+    if not isinstance(data, dict) or data.get("code") not in (200, "200"):
+        msg = (data or {}).get("msg") if isinstance(data, dict) else None
+        raise RuntimeError(f"智谱接口返回失败: {msg or raw.strip()[:200]}")
+    d = data.get("data")
+    if not isinstance(d, dict) or d.get("balance") is None:
+        raise RuntimeError("响应中未找到账户余额（data.balance 缺失）")
+    return d
+
+
 def query_zhipu_balance(api_key, biz_base=ZHIPU_BIZ_BASE):
     url = biz_base.rstrip("/") + "/api/biz/tokenAccounts/list/my?pageNum=1&pageSize=50"
     status, data, raw = http_request(
@@ -402,6 +424,24 @@ def _fmt_token_amount(value):
     if value >= 10_000:
         return f"{value / 10_000:.2f}万"
     return f"{value:.0f}"
+
+
+def format_zhipu_account(d):
+    def m(v):
+        return f"¥{float(v):.2f}" if v is not None else "—"
+    lines = [f"现金余额  : {m(d.get('availableBalance') or d.get('balance'))}",
+             f"充值金额  : {m(d.get('rechargeAmount'))}",
+             f"赠送金额  : {m(d.get('giveAmount'))}",
+             f"总消费    : {m(d.get('totalSpendAmount'))}",
+             f"今日消费  : {m(d.get('todaySpendAmount'))}",
+             f"冻结金额  : {m(d.get('frozenBalance'))}"]
+    credit = d.get("creditStatus")
+    if credit:
+        lines.append(f"信用状态  : {credit}")
+    for model in (d.get("modelSpendAmountList") or []):
+        name = model.get("modelCode") or model.get("modelName") or "?"
+        lines.append(f"  模型 {name}: {m(model.get('spendAmount') or model.get('amount'))}")
+    return "\n".join(lines)
 
 
 def format_zhipu_balance(rows):
@@ -458,7 +498,12 @@ def run_zhipu(json_out):
         raise RuntimeError("未找到 ZHIPU_API_KEY（环境变量或 .env）。"
                            "可在 https://open.bigmodel.cn/userkey/apikey 创建 API Key。")
     base = os.environ.get("ZHIPU_BASE_URL", ZHIPU_DEFAULT_BASE).rstrip("/")
-    rows = query_zhipu_balance(api_key)
+    account = query_zhipu_account(api_key)
+    rows = None
+    try:
+        rows = query_zhipu_balance(api_key)
+    except RuntimeError:
+        rows = None
     quota = None
     try:
         quota = query_zhipu(api_key, base)
@@ -466,12 +511,16 @@ def run_zhipu(json_out):
         quota_err = str(e)
     if json_out:
         return {"provider": "zhipu", "api_key_masked": mask_key(api_key),
-                "data": {"tokenAccounts": rows, "quota": quota,
+                "data": {"account": account, "tokenAccounts": rows, "quota": quota,
                          "quota_error": locals().get("quota_err")}}
     print("===== 智谱开放平台（bigmodel.cn）=====")
-    print(f"余额接口 : GET {ZHIPU_BIZ_BASE}/api/biz/tokenAccounts/list/my")
+    print(f"余额接口 : GET {ZHIPU_BIZ_BASE}/api/biz/account/query-customer-account-report")
     print(f"凭证   : ZHIPU_API_KEY = {mask_key(api_key)}")
-    print(format_zhipu_balance(rows))
+    print(format_zhipu_account(account))
+    if rows:
+        print()
+        print(f"资源包   : GET {ZHIPU_BIZ_BASE}/api/biz/tokenAccounts/list/my")
+        print(format_zhipu_balance(rows))
     if quota:
         print()
         print(f"配额接口 : GET {base}/api/monitor/usage/quota/limit")

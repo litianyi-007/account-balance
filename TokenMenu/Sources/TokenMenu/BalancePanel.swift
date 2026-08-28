@@ -306,19 +306,20 @@ struct ProviderSummaryRow: View {
             case .failed:
                 return RowInfo(color: .red, status: "查询失败", amount: "——")
             case .loaded(let d):
-                let balance = d.accounts.totalTokenBalance
                 let color: Color = {
-                    if balance > 0 { return .green }
+                    if d.balance != nil { return .green }
                     if let quota = d.quota,
                        let pct = ZhipuQuotaHelper.tokensWindowPercentage(quota) {
                         if pct >= 90 { return .red }
                         if pct >= 70 { return .yellow }
                     }
+                    if let accounts = d.accounts, accounts.totalTokenBalance > 0 { return .green }
                     return .green
                 }()
-                let status = d.quota?.data?.level ?? "Token 余额"
-                let amount = balance > 0 ? formatTokenAmount(balance)
-                    : (d.quota.flatMap { ZhipuQuotaHelper.tokensWindowPercentage($0) }
+                let status = "现金余额"
+                let amount = d.balance.map { "¥" + String(format: "%.2f", $0) }
+                    ?? (d.accounts.flatMap { $0.totalTokenBalance > 0 ? formatTokenAmount($0.totalTokenBalance) : nil })
+                    ?? (d.quota.flatMap { ZhipuQuotaHelper.tokensWindowPercentage($0) }
                         .map { "已用 " + ZhipuQuotaHelper.percent($0) } ?? "——")
                 return RowInfo(color: color, status: status, amount: amount)
             }
@@ -638,8 +639,10 @@ struct ZhipuCardView: View {
     }
 
     private func loadedBody(_ data: ZhipuBalanceData) -> some View {
-        let accounts = data.accounts.effectiveRows
-        let total = data.accounts.totalTokenBalance
+        let balance = data.balance
+        let account = data.account?.data
+        let accounts = data.effectiveAccounts
+        let accountsTotal = accounts.reduce(0) { $0 + ($1.tokenBalance ?? 0) }
         let quota = data.quota
         let pct = quota.flatMap { ZhipuQuotaHelper.tokensWindowPercentage($0) }
         let level = quota?.data?.level
@@ -656,22 +659,35 @@ struct ZhipuCardView: View {
             dotLabel: level.map { "档位 \($0)" } ?? "可用"
         ) {
             HStack(alignment: .firstTextBaseline) {
-                Text(formatTokenAmount(total))
+                Text(balance.map { "¥" + String(format: "%.2f", $0) } ?? "——")
                     .font(.system(.title2, design: .rounded)).fontWeight(.semibold)
-                    .foregroundStyle(total > 0 ? Color.primary : .secondary)
+                    .foregroundStyle(balance != nil ? Color.primary : .secondary)
                 Spacer()
-                Text("Token 余额")
+                Text("现金余额")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-                if let pct {
-                    Text("5h 已用 \(ZhipuQuotaHelper.percent(pct))")
-                        .foregroundStyle(pctColor)
-                } else {
-                    Text("资源包 \(accounts.count) 个")
+                if let recharge = account?.rechargeAmount {
+                    Text("充值 ¥\(String(format: "%.2f", recharge))")
                 }
-                if let weekly = quota.flatMap({ ZhipuQuotaHelper.weeklyPercentage($0) }) {
-                    Text("周配额 \(ZhipuQuotaHelper.percent(weekly))")
+                if let give = account?.giveAmount, give > 0 {
+                    Text("赠送 ¥\(String(format: "%.2f", give))")
+                }
+                if let spend = account?.totalSpendAmount {
+                    Text("已消费 ¥\(String(format: "%.2f", spend))")
+                }
+                if let frozen = account?.frozenBalance, frozen > 0 {
+                    Text("冻结 ¥\(String(format: "%.2f", frozen))")
+                }
+                if account?.rechargeAmount == nil && account?.totalSpendAmount == nil {
+                    if let pct {
+                        Text("5h 已用 \(ZhipuQuotaHelper.percent(pct))")
+                            .foregroundStyle(pctColor)
+                    } else if accountsTotal > 0 {
+                        Text("Token 资源包 \(formatTokenAmount(accountsTotal))")
+                    } else {
+                        Text("资源包 \(accounts.count) 个")
+                    }
                 }
                 Spacer()
             }
@@ -680,7 +696,7 @@ struct ZhipuCardView: View {
 
             DisclosureGroup("明细") {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(accountRows(accounts)) { row in
+                    ForEach(accountRowItems(account, accounts: accounts)) { row in
                         fieldRow(row.label, row.value)
                     }
                     if let quota {
@@ -688,7 +704,7 @@ struct ZhipuCardView: View {
                             fieldRow(row.label, row.value)
                         }
                     }
-                    Text("智谱无公开现金余额 API · 以上为 Token 资源包余额与 Coding Plan 配额")
+                    Text("余额为智谱现金账户余额（query-customer-account-report）· 资源包/配额为附加信息")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 .padding(.top, 2)
@@ -702,6 +718,41 @@ struct ZhipuCardView: View {
         let label: String
         let value: String
     }
+
+    private func accountRowItems(_ account: ZhipuAccountData?,
+                                 accounts: [ZhipuTokenAccount]) -> [DetailRow] {
+        var rows: [DetailRow] = []
+        if let account {
+            if let v = account.balance { rows.append(DetailRow(label: "余额", value: "¥\(fmt(v))")) }
+            if let v = account.availableBalance { rows.append(DetailRow(label: "可用余额", value: "¥\(fmt(v))")) }
+            if let v = account.rechargeAmount { rows.append(DetailRow(label: "充值金额", value: "¥\(fmt(v))")) }
+            if let v = account.giveAmount, v > 0 { rows.append(DetailRow(label: "赠送金额", value: "¥\(fmt(v))")) }
+            if let v = account.totalSpendAmount { rows.append(DetailRow(label: "总消费", value: "¥\(fmt(v))")) }
+            if let v = account.todaySpendAmount { rows.append(DetailRow(label: "今日消费", value: "¥\(fmt(v))")) }
+            if let v = account.frozenBalance, v > 0 { rows.append(DetailRow(label: "冻结金额", value: "¥\(fmt(v))")) }
+            if let s = account.creditStatus { rows.append(DetailRow(label: "信用状态", value: s)) }
+            for model in account.modelSpendAmountList ?? [] {
+                rows.append(DetailRow(label: "  模型 \(model.modelCode ?? "?")",
+                                      value: model.spendAmount.map { "¥\(fmt($0))" } ?? "—"))
+            }
+        }
+        if !accounts.isEmpty {
+            rows.append(DetailRow(label: "Token 资源包", value: "\(accounts.count) 个"))
+        }
+        for account in accounts {
+            let magnitude = account.tokensMagnitude.map { "×\(formatTokenAmount($0))" } ?? ""
+            rows.append(DetailRow(
+                label: account.resourcePackageName ?? "未命名资源包",
+                value: [account.tokenBalance.map { formatTokenAmount($0) } ?? "0", magnitude, account.status ?? ""]
+                    .joined(separator: " ")))
+            if let model = account.suitableModel {
+                rows.append(DetailRow(label: "  适用模型", value: model))
+            }
+        }
+        return rows
+    }
+
+    private func fmt(_ v: Double) -> String { String(format: "%.2f", v) }
 
     private func accountRows(_ accounts: [ZhipuTokenAccount]) -> [DetailRow] {
         var rows: [DetailRow] = []
