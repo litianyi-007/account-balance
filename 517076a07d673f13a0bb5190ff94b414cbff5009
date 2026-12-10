@@ -1,0 +1,16 @@
+README.md
+  h_f7edc9edffde80 132-140
+TokenMenu/Resources/Info.plist
+  h_f7edc9edffde80 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "517076a07d673f13a0bb5190ff94b414cbff5009",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}

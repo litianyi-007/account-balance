@@ -1,0 +1,14 @@
+README.md
+  h_f7edc9edffde80 33,65,167-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "4c5c3fd3ca9725ea1e4fc6dc4cb9207a9b0ce95e",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}

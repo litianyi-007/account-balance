@@ -1,0 +1,20 @@
+README.md
+  h_f7edc9edffde80 33-34
+TokenMenu/README.md
+  h_f7edc9edffde80 31-34
+TokenMenu/Sources/TokenCore/BalanceStore.swift
+  h_f7edc9edffde80 186-191,199,217,221-222,224-226,232-246,251-253,266,272-279,282-283,301,307-313
+TokenMenu/Sources/TokenMenu/BalancePanel.swift
+  h_f7edc9edffde80 33-34,41,44,65,121-124,142-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "e9c91fbf71d159aecef53665fad8a9b89e0b1ba9",
+  "prompts": {},
+  "humans": {
+    "h_f7edc9edffde80": {
+      "author": "litianyi <litianyi@corp.netease.com>"
+    }
+  }
+}
