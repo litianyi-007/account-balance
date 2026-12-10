@@ -11,16 +11,16 @@
 </p>
 
 > 一个同时查询 **DeepSeek 开放平台**、**火山引擎（Volcengine）** 与 **智谱（bigmodel.cn）** 账户余额/配额的
-> 轻量工具：纯 Python 标准库 CLI + 原生 macOS 菜单栏应用（SwiftUI）。
+> 轻量工具：纯 Python 标准库 CLI + 原生 macOS 菜单栏应用（SwiftUI）+ Windows 通知区域托盘应用。
 >
 > A lightweight tool that checks **DeepSeek**, **Volcengine** and **Zhipu (bigmodel.cn)** balances/quotas
-> at a glance: a zero-dependency Python CLI + a native macOS menu bar app (SwiftUI).
+> at a glance: a zero-dependency Python CLI, a native macOS menu bar app (SwiftUI), and a Windows tray app.
 
 | English | 中文 |
 |---|---|
-| Menu bar app keeps your API balance one click away | 菜单栏常驻，余额一触即达 |
+| Menu bar / tray app keeps your API balance one click away | 菜单栏或通知区域常驻，余额一触即达 |
 | CLI works everywhere Python runs | CLI 纯标准库，随处可跑 |
-| Tokens live in your Keychain, never on disk in plaintext | 令牌存于本机钥匙串，绝不落盘明文 |
+| Tokens live in the OS vault, never on disk in plaintext | 令牌存于系统凭据库（钥匙串 / 凭据管理器），绝不落盘明文 |
 
 ---
 
@@ -33,10 +33,14 @@
   - **Zhipu (智谱)**: **cash balance** (live-verified `query-customer-account-report`: balance/available, top-up & grant, spend, frozen, credit status) plus Token resource-package balance and GLM Coding Plan quota (optional add-ons).
   - **stale-while-revalidate**: every panel open shows the last-known data instantly, then
     re-queries in the background; a failed refresh keeps the last data with a hint (never blanks).
+- **Windows tray app (Token)** — the same panel in the notification area. Left-click opens it,
+  the gear opens settings, and tokens go to **Windows Credential Manager** (not a plaintext file).
+  See `TokenTray/README.md`.
 - **CLI (`check_balance.py`)** — `all` / `deepseek` / `volc` / `zhipu`, `--json` output, masks every key in output.
-- **Security first** — credentials are read from environment variables or the macOS Keychain only;
-  every printed key is masked; `.env` is gitignored.
+- **Security first** — credentials are read from environment variables, a gitignored `.env`,
+  the macOS Keychain, or Windows Credential Manager. Every displayed key is masked.
 - **Zero third-party dependencies** — Python standard library; Swift package with no external packages.
+  The Windows UI uses tkinter and Win32, both shipped with Windows Python.
 - **Byte-level verified Volcengine V4 signing** — Swift implementation cross-checked against the
   official Go SDK vectors (`swift test`).
 
@@ -47,6 +51,12 @@
 | ![All](docs/screenshots/screenshot-all.png) | ![DeepSeek](docs/screenshots/screenshot-deepseek.png) | ![Volc](docs/screenshots/screenshot-volc.png) | ![Zhipu](docs/screenshots/screenshot-zhipu.png) | ![Settings](docs/screenshots/screenshot-settings.png) |
 
 *(Sample data shown. / 截图使用示例数据。)*
+
+Windows tray / Windows 通知区域（示例数据）：
+
+| All / 全部 | Zhipu / 智谱 | Settings / 设置 |
+|---|---|---|
+| ![Windows all](docs/screenshots/screenshot-windows.png) | ![Windows Zhipu](docs/screenshots/screenshot-windows-zhipu.png) | ![Windows settings](docs/screenshots/screenshot-windows-settings.png) |
 
 ## 🚀 Quick Start / 快速开始
 
@@ -80,6 +90,22 @@ Open the panel via the menu bar icon → gear button (or `⌘,`) → save your t
 Keychain (SecureField, masked display). **First keychain access may ask for permission
 once** — click “Always Allow” and enter your login password; with the fixed code-signing
 identity used by `build.sh`, later rebuilds stay authorized (see Security below).
+
+### Option C: Windows tray app (Token)
+
+Requires Python 3.8+ with tkinter (the default python.org installer). No extra packages.
+
+```bat
+cd account-balance
+TokenTray\run.bat
+```
+
+Or `powershell -File TokenTray\run.ps1`. The icon sits in the notification area (check the
+overflow arrow). Left-click opens the panel; the gear saves tokens into
+**Windows Credential Manager**. `run.ps1 -Install` adds a Startup shortcut,
+`-Uninstall` removes it.
+
+Environment variables and a gitignored `.env` still override the saved tokens, same as the CLI.
 
 ## 🔌 APIs & Fields / 接口与字段
 
@@ -135,8 +161,8 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 
 ## 🔒 Security / 安全说明
 
-- **Credentials** are only read from environment variables or the macOS Keychain (or a
-  gitignored `.env` for the CLI). They are never hard-coded, never printed in full
+- **Credentials** are only read from environment variables, a gitignored `.env`, the macOS
+  Keychain, or Windows Credential Manager. They are never hard-coded, never printed in full
   (always masked, e.g. `sk-a****5678`), and never written to disk in plaintext by the app.
 - **Keychain ACL** is scoped to the app itself (`SecTrustedApplication`): other local
   processes cannot read your API keys. `build.sh` uses a **fixed Apple Development
@@ -152,8 +178,11 @@ identity used by `build.sh`, later rebuilds stay authorized (see Security below)
 ## 🧪 Tests / 测试
 
 ```bash
-cd TokenMenu
-swift test          # signature vectors, decoding, summary math, diagnostics
+# macOS app
+cd TokenMenu && swift test
+
+# Windows tray + CLI, from the repo root
+python -m unittest tests.test_token_tray tests.test_zhipu_cli
 ```
 
 ## 🏷️ Versioning / 版本
@@ -163,6 +192,11 @@ swift test          # signature vectors, decoding, summary math, diagnostics
 - Changelog is maintained in this README (see below).
 
 ## 📄 Changelog / 更新记录
+
+### Windows tray (2026-12-10)
+- Added a Windows notification-area app (`TokenTray`) with the same three providers,
+  summary panel, and stale-while-revalidate behavior. Tokens are stored in Windows
+  Credential Manager.
 
 ### v1.2.2 (2026-08-28)
 - UX: 「全部」summary status line shows Zhipu as status-only (正常/查询中/未配置/失败);
@@ -243,9 +277,13 @@ account-balance/
 ├── README.md               # this file
 ├── .env.example            # credential template (gitignored)
 ├── docs/screenshots/       # product screenshots
-└── TokenMenu/              # macOS menu bar app (Swift/SwiftUI)
-    ├── build.sh            # one-shot build → Token.app
-    ├── Sources/TokenCore/  # logic (models, clients, signer, keychain, store)
-    ├── Sources/TokenMenu/  # app shell (panel, settings, icon, screenshots)
-    └── Tests/              # unit tests incl. V4 signature vectors
+├── TokenMenu/              # macOS menu bar app (Swift/SwiftUI)
+│   ├── build.sh            # one-shot build → Token.app
+│   ├── Sources/TokenCore/  # logic (models, clients, signer, keychain, store)
+│   ├── Sources/TokenMenu/  # app shell (panel, settings, icon, screenshots)
+│   └── Tests/              # unit tests incl. V4 signature vectors
+└── TokenTray/              # Windows tray app (Python, tkinter + Win32)
+    ├── token_tray.pyw      # double-click / pythonw entry
+    ├── run.bat / run.ps1   # launch, or -Install for Startup
+    └── README.md
 ```

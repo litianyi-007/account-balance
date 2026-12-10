@@ -306,6 +306,30 @@ def query_volcengine(access_key, secret_key, region=VOLC_DEFAULT_REGION,
     return result, meta
 
 
+def call_volc(access_key, secret_key, action, payload, *, service, region, endpoint, version):
+    """POST a signed Volcengine OpenAPI action and return its Result object."""
+    parsed = urllib.parse.urlparse(endpoint)
+    host = parsed.netloc
+    if not host:
+        raise RuntimeError(f"火山引擎 endpoint 非法: {endpoint}")
+    path = "/"
+    body = json.dumps(payload or {}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    query = {"Action": action, "Version": version}
+    headers = sign_v4(access_key, secret_key, service, region, host, "POST", path, query, body)
+    url = f"{endpoint.rstrip('/')}{path}?{urllib.parse.urlencode(query)}"
+    status, data, raw = http_request(url, method="POST", body=body, headers=headers)
+    if status != 200:
+        raise RuntimeError(f"火山引擎接口返回 HTTP {status}: {_volc_error_message(data, raw)}")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"火山引擎返回格式异常: {raw[:300]}")
+    meta = data.get("ResponseMetadata") or {}
+    err = meta.get("Error")
+    if isinstance(err, dict) and err.get("Code"):
+        raise RuntimeError(f"火山引擎接口错误: [{err.get('Code')}] {err.get('Message', '')}")
+    result = data.get("Result")
+    return result if isinstance(result, dict) else {}
+
+
 def _volc_error_message(data, raw):
     if isinstance(data, dict):
         meta = data.get("ResponseMetadata") or {}
@@ -374,6 +398,44 @@ def query_zhipu_account(api_key, biz_base=ZHIPU_BIZ_BASE):
     if not isinstance(d, dict) or d.get("balance") is None:
         raise RuntimeError("响应中未找到账户余额（data.balance 缺失）")
     return d
+
+
+def query_zhipu_expense_bills(api_key, month, biz_base=ZHIPU_BIZ_BASE, page_size=100, max_pages=5):
+    """费用账单。按天汇总，鉴权与余额接口相同，用的是 API Key 而不是网页登录态。"""
+    rows = []
+    page = 1
+    while page <= max_pages:
+        query = urllib.parse.urlencode({
+            "billingMonth": month,
+            "billStatus": "",
+            "modelProductName": "",
+            "paymentType": "",
+            "pageNum": page,
+            "pageSize": page_size,
+        })
+        url = biz_base.rstrip("/") + "/api/finance/expenseBill/expenseBillList?" + query
+        status, data, raw = http_request(
+            url,
+            method="GET",
+            headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+        )
+        if status in (401, 403):
+            raise RuntimeError(f"智谱账单鉴权失败（HTTP {status}）: 请检查 ZHIPU_API_KEY 是否有效")
+        if status != 200:
+            msg = (data or {}).get("msg") if isinstance(data, dict) else None
+            raise RuntimeError(f"智谱账单返回 HTTP {status}: {msg or raw.strip()[:200]}")
+        if not isinstance(data, dict) or data.get("code") not in (200, "200"):
+            msg = (data or {}).get("msg") if isinstance(data, dict) else None
+            raise RuntimeError(f"智谱账单返回失败: {msg or raw.strip()[:200]}")
+        batch = data.get("rows") or []
+        if not isinstance(batch, list):
+            break
+        rows.extend(item for item in batch if isinstance(item, dict))
+        total = data.get("total")
+        if not batch or (isinstance(total, int) and len(rows) >= total):
+            break
+        page += 1
+    return rows
 
 
 def query_zhipu_balance(api_key, biz_base=ZHIPU_BIZ_BASE):
@@ -536,9 +598,11 @@ def run_zhipu(json_out):
 # ---------------------------------------------------------------------------
 
 def load_env() -> None:
-    """按优先级加载 .env：先脚本所在目录，再当前工作目录。"""
+    """按优先级加载 .env：脚本目录、打包后的 exe 目录，然后是当前工作目录。"""
     here = os.path.dirname(os.path.abspath(__file__))
     load_dotenv(os.path.join(here, ".env"))
+    if getattr(sys, "frozen", False):
+        load_dotenv(os.path.join(os.path.dirname(sys.executable), ".env"))
     load_dotenv(os.path.join(os.getcwd(), ".env"))
 
 

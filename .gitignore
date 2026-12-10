@@ -8,4 +8,8 @@ __pycache__/
 # macOS 菜单栏应用构建产物
 TokenMenu/.build/
 TokenMenu/build/
+
+# Windows 客户端构建产物
+TokenTray/build/
+TokenTray/dist/
 .DS_Store
