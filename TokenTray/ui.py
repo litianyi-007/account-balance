@@ -45,7 +45,9 @@ from TokenTray.winutil import (
     apply_round_region,
     clip_child_round,
     exclude_from_taskbar,
+    guard_display_changes,
     redraw_window,
+    take_display_change,
     clamp_to_work_area,
     cursor_pos,
     enable_dpi,
@@ -245,6 +247,7 @@ class TokenApp:
         self.root = tk.Tk()
         self.root.withdraw()
         keep_off_taskbar(self.root)
+        guard_display_changes(int(self.root.winfo_id()))
         self.font = pick_font(self.root)
         self.symbol_font = pick_symbol_font(self.root)
         self.amount_font = pick_amount_font(self.root)
@@ -298,6 +301,8 @@ class TokenApp:
                 self.tray.pump()
             except Exception:
                 log_exception("pump")
+        if take_display_change():
+            self.panel.settle_after_display_change()
         self._drain()
         try:
             self.root.after(50, self._tick)
@@ -430,6 +435,7 @@ class Panel:
         self.win.pack_propagate(False)
         self.win.geometry(f"{WIDTH}x640+0+0")
         self.win.withdraw()
+        guard_display_changes(int(self.win.winfo_id()))
         self.motion = Animator(self.win)
         self.fx = Animator(self.win)
         self._amount_text = None
@@ -1609,6 +1615,17 @@ class Panel:
         x, y = self._clamp_origin(x, y, width, height)
         return x, y, int(width), int(height)
 
+    def settle_after_display_change(self) -> None:
+        """Pull a visible window back onto the work area after a resolution change."""
+        if not self.visible or self._mode_anim:
+            return
+        try:
+            rect = self._window_rect()
+        except tk.TclError:
+            return
+        x, y, width, height = self._clamp_rect(rect)
+        self._place(x, y, width, height, self._radius_for(height, pill=self.mode == "capsule"))
+
     def _radius_for(self, height: int, *, pill: bool) -> int:
         return corner_radius(height, pill=pill, card=CAPSULE_RADIUS if pill else RADIUS_CARD)
 
@@ -1972,6 +1989,7 @@ class SettingsWindow:
         self.win.configure(bg=BG)
         self.win.withdraw()
         keep_off_taskbar(self.win)
+        guard_display_changes(int(self.win.winfo_id()))
         self.win.protocol("WM_DELETE_WINDOW", self.hide)
         self._results = {}
         self._configured = {}

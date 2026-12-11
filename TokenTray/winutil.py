@@ -307,6 +307,11 @@ _SetWindowRgn = _gil_user32(
 _RedrawWindow = _gil_user32(
     "RedrawWindow", [wintypes.HWND, ctypes.c_void_p, wintypes.HANDLE, wintypes.UINT], wintypes.BOOL,
 )
+_CallWindowProcW = _gil_user32(
+    "CallWindowProcW",
+    [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM],
+    ctypes.c_ssize_t,
+)
 
 _taskbar = None
 
@@ -431,7 +436,8 @@ def _set_round_region(hwnd: int, width: int, height: int, radius: int, x: int = 
     region = gdi32.CreateRoundRectRgn(x, y, x + width + 1, y + height + 1, radius * 2, radius * 2)
     if not region:
         return
-    if not _SetWindowRgn(wintypes.HWND(hwnd), region, True):
+    # FALSE: a synchronous redraw re-enters Tk while tcl_tstate is NULL and aborts.
+    if not _SetWindowRgn(wintypes.HWND(hwnd), region, False):
         gdi32.DeleteObject(region)
 
 
@@ -442,10 +448,58 @@ def apply_round_region(hwnd: int, width: int, height: int, radius: int, x: int =
 
 
 def redraw_window(hwnd: int) -> None:
-    """Paint the top-level window and its children immediately."""
+    """Mark the top-level window dirty. Paint later, on Tk's own event turn."""
     root = window_root(int(hwnd)) or int(hwnd)
     if root:
-        _RedrawWindow(wintypes.HWND(root), None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100)
+        # No RDW_UPDATENOW. An immediate paint runs inside this ctypes call and
+        # Tk then enters Python with a NULL saved thread state.
+        _RedrawWindow(wintypes.HWND(root), None, None, 0x0001 | 0x0080)
+
+
+_WM_DISPLAYCHANGE = 0x007E
+_WM_DPICHANGED = 0x02E0
+_WM_GETDPISCALEDSIZE = 0x02E4
+_GWLP_WNDPROC = -4
+_display_changed = False
+_display_guards: dict[int, int] = {}
+
+
+def _display_proc(hwnd, msg, wparam, lparam):
+    """Keep resolution changes out of Tk. Handling them there aborts Python."""
+    global _display_changed
+    old = _display_guards.get(int(hwnd))
+    if msg in (_WM_DISPLAYCHANGE, _WM_DPICHANGED, _WM_GETDPISCALEDSIZE):
+        _display_changed = True
+        return 0
+    if not old:
+        return 0
+    return int(_CallWindowProcW(ctypes.c_void_p(old), hwnd, msg, wparam, lparam))
+
+
+_display_proc_cb = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+)(_display_proc)
+
+
+def guard_display_changes(hwnd: int) -> None:
+    """Ignore DPI and resolution messages on this top-level window."""
+    root = window_root(int(hwnd)) or int(hwnd)
+    if root <= 0 or root in _display_guards:
+        return
+    old = int(_GetWindowLongPtrW(wintypes.HWND(root), _GWLP_WNDPROC))
+    _display_guards[root] = old
+    _SetWindowLongPtrW(
+        wintypes.HWND(root),
+        _GWLP_WNDPROC,
+        int(ctypes.cast(_display_proc_cb, ctypes.c_void_p).value or 0),
+    )
+
+
+def take_display_change() -> bool:
+    global _display_changed
+    changed = _display_changed
+    _display_changed = False
+    return changed
 
 
 def clip_child_round(hwnd: int, width: int, height: int, radius: int) -> None:

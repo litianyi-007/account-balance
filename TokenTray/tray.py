@@ -123,6 +123,7 @@ class TrayIcon:
         self._nid = None
         self._last_left = 0.0
         self._last_right = 0.0
+        self._queued: list = []
         self._msg = MSG()
 
     def start(self) -> bool:
@@ -145,6 +146,15 @@ class TrayIcon:
                 continue
             user32.TranslateMessage(ctypes.byref(self._msg))
             user32.DispatchMessageW(ctypes.byref(self._msg))
+        # Run tray actions after DispatchMessage returns. Calling Tk from the
+        # wndproc re-enters it with no saved thread state and aborts.
+        queued = self._queued
+        self._queued = []
+        for action in queued:
+            try:
+                action()
+            except Exception:
+                log_exception("tray action")
 
     def remove(self) -> None:
         if self._added and self._nid is not None:
@@ -196,11 +206,10 @@ class TrayIcon:
     def _proc(self, hwnd, msg, wparam, lparam):
         try:
             if msg == WM_TRAY:
-                self._on_notify(int(lparam) & 0xFFFFFFFF)
+                self._enqueue_notify(int(lparam) & 0xFFFFFFFF)
                 return 0
             if msg == WM_SHOW_PANEL:
-                if self.on_show:
-                    self.on_show()
+                self._enqueue(self.on_show)
                 return 0
             if msg == WM_DESTROY:
                 return 0
@@ -208,18 +217,20 @@ class TrayIcon:
             log_exception("tray wndproc")
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
-    def _on_notify(self, code: int) -> None:
+    def _enqueue(self, action) -> None:
+        if action is not None:
+            self._queued.append(action)
+
+    def _enqueue_notify(self, code: int) -> None:
         now = time.monotonic()
         if code in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
             if now - self._last_left < 0.35:
                 return
             self._last_left = now
-            if self.on_left:
-                self.on_left()
+            self._enqueue(self.on_left)
             return
         if code in (WM_RBUTTONUP, WM_CONTEXTMENU):
             if now - self._last_right < 0.35:
                 return
             self._last_right = now
-            if self.on_right:
-                self.on_right()
+            self._enqueue(self.on_right)
