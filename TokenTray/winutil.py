@@ -10,6 +10,9 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+# WinDLL releases the GIL. SetWindowRgn / RedrawWindow / style changes deliver
+# messages straight back into Tk, and Tk then calls Python with no thread state.
+_user32_gil = ctypes.PyDLL("user32", use_last_error=True)
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -285,11 +288,83 @@ _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
 
 
+def _gil_user32(name: str, argtypes, restype):
+    function = getattr(_user32_gil, name)
+    function.argtypes = argtypes
+    function.restype = restype
+    return function
+
+
+_GetWindowLongPtrW = _gil_user32(
+    "GetWindowLongPtrW", [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t,
+)
+_SetWindowLongPtrW = _gil_user32(
+    "SetWindowLongPtrW", [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t], ctypes.c_ssize_t,
+)
+_SetWindowRgn = _gil_user32(
+    "SetWindowRgn", [wintypes.HWND, wintypes.HANDLE, wintypes.BOOL], ctypes.c_int,
+)
+_RedrawWindow = _gil_user32(
+    "RedrawWindow", [wintypes.HWND, ctypes.c_void_p, wintypes.HANDLE, wintypes.UINT], wintypes.BOOL,
+)
+
+_taskbar = None
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", wintypes.BYTE * 8),
+    ]
+
+
+def _delete_taskbar_tab(hwnd: int) -> None:
+    """Remove a button the shell already created, without hiding the window."""
+    global _taskbar
+    try:
+        if _taskbar is None:
+            import uuid
+
+            ole32 = ctypes.PyDLL("ole32", use_last_error=True)
+            ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+            ole32.CoInitializeEx.restype = ctypes.HRESULT
+            ole32.CoCreateInstance.argtypes = [
+                ctypes.POINTER(_GUID), ctypes.c_void_p, wintypes.DWORD,
+                ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p),
+            ]
+            ole32.CoCreateInstance.restype = ctypes.HRESULT
+            hr = int(ole32.CoInitializeEx(None, 2)) & 0xFFFFFFFF
+            # S_OK, S_FALSE, or RPC_E_CHANGED_MODE (already initialized).
+            if hr not in (0, 1, 0x80010106):
+                return
+            clsid = _GUID.from_buffer_copy(uuid.UUID("{56FDF344-FD6D-11d0-958A-006097C9A090}").bytes_le)
+            iid = _GUID.from_buffer_copy(uuid.UUID("{56FDF342-FD6D-11d0-958A-006097C9A090}").bytes_le)
+            punk = ctypes.c_void_p()
+            created = int(ole32.CoCreateInstance(
+                ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(punk),
+            )) & 0xFFFFFFFF
+            if created != 0 or not punk.value:
+                return
+            vtable = ctypes.cast(punk, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+            hr_init = ctypes.PYFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p)(vtable[3])
+            if int(hr_init(punk)) & 0xFFFFFFFF:
+                ctypes.PYFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)(vtable[2])(punk)
+                return
+            _taskbar = punk
+        vtable = ctypes.cast(_taskbar, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        delete_tab = ctypes.PYFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, wintypes.HWND)(vtable[5])
+        delete_tab(_taskbar, wintypes.HWND(hwnd))
+    except (OSError, TypeError, ValueError, ctypes.ArgumentError):
+        return
+
+
 def window_exstyle(hwnd: int) -> int:
     root = window_root(int(hwnd)) or int(hwnd)
     if root <= 0:
         return 0
-    return int(user32.GetWindowLongPtrW(wintypes.HWND(root), _GWL_EXSTYLE)) & 0xFFFFFFFF
+    return int(_GetWindowLongPtrW(wintypes.HWND(root), _GWL_EXSTYLE)) & 0xFFFFFFFF
 
 
 def exclude_from_taskbar(hwnd: int) -> None:
@@ -298,15 +373,13 @@ def exclude_from_taskbar(hwnd: int) -> None:
     if root <= 0:
         return
     handle = wintypes.HWND(root)
-    style = int(user32.GetWindowLongPtrW(handle, _GWL_EXSTYLE)) & 0xFFFFFFFF
+    style = int(_GetWindowLongPtrW(handle, _GWL_EXSTYLE)) & 0xFFFFFFFF
     updated = (style | _WS_EX_TOOLWINDOW) & ~_WS_EX_APPWINDOW
-    if updated == style:
-        return
-    user32.SetWindowLongPtrW(handle, _GWL_EXSTYLE, updated)
-    # A button already registered with the shell is removed by a hide/show.
-    if user32.IsWindowVisible(handle):
-        user32.ShowWindow(handle, 0)
-        user32.ShowWindow(handle, 8)
+    changed = updated != style
+    if changed:
+        _SetWindowLongPtrW(handle, _GWL_EXSTYLE, updated)
+    if changed and user32.IsWindowVisible(handle):
+        _delete_taskbar_tab(int(root))
 
 
 def apply_fluent_window(hwnd: int) -> None:
@@ -358,7 +431,7 @@ def _set_round_region(hwnd: int, width: int, height: int, radius: int, x: int = 
     region = gdi32.CreateRoundRectRgn(x, y, x + width + 1, y + height + 1, radius * 2, radius * 2)
     if not region:
         return
-    if not user32.SetWindowRgn(wintypes.HWND(hwnd), region, True):
+    if not _SetWindowRgn(wintypes.HWND(hwnd), region, True):
         gdi32.DeleteObject(region)
 
 
@@ -372,7 +445,7 @@ def redraw_window(hwnd: int) -> None:
     """Paint the top-level window and its children immediately."""
     root = window_root(int(hwnd)) or int(hwnd)
     if root:
-        user32.RedrawWindow(wintypes.HWND(root), None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100)
+        _RedrawWindow(wintypes.HWND(root), None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100)
 
 
 def clip_child_round(hwnd: int, width: int, height: int, radius: int) -> None:

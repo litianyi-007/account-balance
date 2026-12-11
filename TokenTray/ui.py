@@ -493,7 +493,7 @@ class Panel:
         self._build_capsule()
         self.shell.bind("<Configure>", self._on_inner_configure)
         self._capsule_face.bind("<Configure>", self._on_inner_configure)
-        self._bind_movable(self.shell, cursor="fleur")
+        self._bind_movable(self.shell)
         self._bind_header_double(header)
         self.win.bind("<Configure>", self._on_configure)
 
@@ -1138,7 +1138,7 @@ class Panel:
             value = tk.Label(column, text="—", bg=BG, fg=PRIMARY, font=(self.app.amount_font, 10, "bold"), anchor="w")
             value.pack(anchor="w")
             self._capsule_slots.append((name, value))
-        self._bind_movable(self.capsule, cursor="fleur")
+        self._bind_movable(self.capsule)
         self._bind_capsule_hover(self.capsule)
         self.capsule_close.bind("<Enter>", self._close_enter)
         self.capsule_close.bind("<Leave>", self._close_leave)
@@ -1153,7 +1153,7 @@ class Panel:
             except tk.TclError:
                 continue
 
-    def _bind_movable(self, widget, on_click=None, cursor=None) -> None:
+    def _bind_movable(self, widget, on_click=None) -> None:
         try:
             if widget is getattr(self, "capsule_close", None):
                 return
@@ -1162,13 +1162,8 @@ class Panel:
             return
         if klass not in {"Button", "Entry", "Scrollbar"}:
             widget.bind("<ButtonPress-1>", lambda event, cb=on_click: self._on_press(event, cb))
-            if cursor:
-                try:
-                    widget.configure(cursor=cursor)
-                except tk.TclError:
-                    pass
         for child in widget.winfo_children():
-            self._bind_movable(child, on_click, cursor)
+            self._bind_movable(child, on_click)
 
     def _bind_capsule_hover(self, widget) -> None:
         if widget is getattr(self, "capsule_close", None):
